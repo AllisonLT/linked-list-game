@@ -685,25 +685,35 @@ void Application::drawClampSlot(const render::Rectangle& slot, bool isOccupied) 
         }
     }
 
+    bool isSpawnTarget = false;
+    if (!isOccupied && !m_DragState && m_HeldTool == HeldTool::None && Input::isMouseInsideCanvas()) {
+        const glm::vec2 mouse = Input::getMousePosition();
+        isSpawnTarget = isPointInsideRectangle(slot, mouse.x, mouse.y) &&
+                        !findTopmostCard(mouse.x, mouse.y).has_value();
+    }
+
     constexpr float dashLength = 18.0f;
     constexpr float dashGap = 12.0f;
     constexpr float dashWidth = 4.0f;
     const float right = slot.x + slot.width;
     const float bottom = slot.y + slot.height;
+    const Color& slotColor = isSpawnTarget
+                                 ? m_Theme->workbench.clamp.dropPreview
+                                 : m_Theme->workbench.clamp.slotOutline;
 
     for (float x = slot.x; x < right; x += dashLength + dashGap) {
         const float width = std::min(dashLength, right - x);
-        drawRectangle({x, slot.y, width, dashWidth}, m_Theme->workbench.clamp.slotOutline);
+        drawRectangle({x, slot.y, width, dashWidth}, slotColor);
         drawRectangle(
             {x, bottom - dashWidth, width, dashWidth},
-            m_Theme->workbench.clamp.slotOutline);
+            slotColor);
     }
     for (float y = slot.y; y < bottom; y += dashLength + dashGap) {
         const float height = std::min(dashLength, bottom - y);
-        drawRectangle({slot.x, y, dashWidth, height}, m_Theme->workbench.clamp.slotOutline);
+        drawRectangle({slot.x, y, dashWidth, height}, slotColor);
         drawRectangle(
             {right - dashWidth, y, dashWidth, height},
-            m_Theme->workbench.clamp.slotOutline);
+            slotColor);
     }
     if (!isOccupied) {
         constexpr float plusLength = 44.0f;
@@ -717,7 +727,7 @@ void Application::drawClampSlot(const render::Rectangle& slot, bool isOccupied) 
                 plusLength,
                 plusWidth,
             },
-            m_Theme->workbench.clamp.slotOutline);
+            slotColor);
         drawRectangle(
             {
                 centerX - (plusWidth / 2.0f),
@@ -725,7 +735,18 @@ void Application::drawClampSlot(const render::Rectangle& slot, bool isOccupied) 
                 plusWidth,
                 plusLength,
             },
-            m_Theme->workbench.clamp.slotOutline);
+            slotColor);
+        if (isSpawnTarget) {
+            constexpr std::string_view label = "new";
+            m_RobotoMonoPointerTextRenderer->draw(
+                label,
+                centerX - (m_RobotoMonoPointerTextRenderer->measureWidth(label) / 2.0f),
+                centerY + (plusLength / 2.0f) + 32.0f,
+                slotColor.red,
+                slotColor.green,
+                slotColor.blue,
+                slotColor.alpha);
+        }
     }
 }
 
