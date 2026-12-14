@@ -1,5 +1,6 @@
 #include "core/Application.hpp"
 #include "core/Input.hpp"
+#include "core/SplashScreen.hpp"
 #include "render/PointerHitTest.hpp"
 #include <algorithm>
 #include <cmath>
@@ -142,13 +143,26 @@ constexpr float toNormalizedDeviceY(float canvasY) {
 
 } // namespace
 
-Application::Application() {
+Application::Application(SplashScreen* splash) {
+    const auto updateSplash = [splash](std::string_view status, float progress) {
+        if (splash) {
+            splash->setStatus(status, progress);
+        }
+    };
+
+    updateSplash("Loading theme", 0.10f);
     m_Theme = std::make_unique<Theme>(Theme::loadFromFile("assets/themes/test/colors.json"));
+
+    updateSplash("Initializing OpenGL", 0.25f);
     m_Window = std::make_unique<Window>(1280, 720, "Linked List Game", *m_Theme);
     Input::init(m_Window.get());
+
+    updateSplash("Compiling shaders", 0.40f);
     m_ColorShader = std::make_unique<ShaderProgram>(
         "assets/shaders/solid_color.vert",
         "assets/shaders/solid_color.frag");
+
+    updateSplash("Loading fonts", 0.55f);
     m_RobotoMonoValueTextRenderer = std::make_unique<TextRenderer>(
         "assets/fonts/RobotoMono-Regular.ttf",
         48);
@@ -158,6 +172,8 @@ Application::Application() {
     m_RobotoRegularTextRenderer = std::make_unique<TextRenderer>(
         "assets/fonts/Roboto-Regular.ttf",
         32);
+
+    updateSplash("Loading textures", 0.78f);
     m_TapeInactiveTexture = std::make_unique<TextureRenderer>(
         "assets/themes/test/tools/tape_inactive.png");
     m_TapeActiveTexture = std::make_unique<TextureRenderer>(
@@ -174,6 +190,8 @@ Application::Application() {
         "assets/themes/test/tools/paperclip_inactive.png");
     m_PaperclipActiveTexture = std::make_unique<TextureRenderer>(
         "assets/themes/test/tools/paperclip_active.png");
+
+    updateSplash("Preparing workbench", 0.94f);
     std::error_code error;
     const bool hasSave = std::filesystem::exists(SANDBOX_SAVE_PATH, error);
     if (error) {
@@ -184,6 +202,14 @@ Application::Application() {
         saveSandbox();
     }
     createRectangleRenderer();
+
+    updateSplash("Ready", 1.0f);
+    render();
+    m_Window->show();
+    render();
+    if (splash) {
+        splash->close();
+    }
 }
 
 Application::~Application() {

@@ -15,6 +15,7 @@ Window::Window(int width, int height, const std::string& title, const Theme& the
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 
     m_Window = glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
     if (!m_Window) {
@@ -59,6 +60,20 @@ Window::~Window() {
 
 bool Window::shouldClose() const {
     return glfwWindowShouldClose(m_Window);
+}
+
+void Window::show() {
+    if (!m_Window) {
+        return;
+    }
+    glfwShowWindow(m_Window);
+    glfwFocusWindow(m_Window);
+    int framebufferWidth = 0;
+    int framebufferHeight = 0;
+    glfwGetFramebufferSize(m_Window, &framebufferWidth, &framebufferHeight);
+    if (framebufferWidth > 0 && framebufferHeight > 0) {
+        updateViewport(framebufferWidth, framebufferHeight);
+    }
 }
 
 void Window::setTitle(const std::string& title) const {

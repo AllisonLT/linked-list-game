@@ -19,9 +19,11 @@
 
 namespace game::core {
 
+class SplashScreen;
+
 class Application {
 public:
-    Application();
+    explicit Application(SplashScreen* splash = nullptr);
     ~Application();
 
     int run();

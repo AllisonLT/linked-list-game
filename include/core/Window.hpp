@@ -25,6 +25,7 @@ public:
     ~Window();
 
     bool shouldClose() const;
+    void show();
     void setTitle(const std::string& title) const;
     void swapBuffers();
     void pollEvents();

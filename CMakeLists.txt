@@ -108,6 +108,13 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     opengl32
 )
 
+if(WIN32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE
+        gdi32
+        user32
+    )
+endif()
+
 # ---------------------------------------------------------------------------
 # 4. Standalone Windows Binary Flags (MinGW)
 # ---------------------------------------------------------------------------
