@@ -142,6 +142,12 @@ private:
         const NodeReference& node,
         model::NodeId excludedId) const;
     void finishNodeAnimations();
+    void enqueueNodeAnimation(
+        const NodeReference& node,
+        float startX,
+        float startY,
+        float targetX,
+        float targetY);
     void raiseInDrawOrder(const NodeReference& node);
     void drawNodeCard(const ListExample& example, const view::NodeViewState& node) const;
     void drawNodeText(const ListExample& example, const view::NodeViewState& node) const;

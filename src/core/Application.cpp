@@ -1515,30 +1515,8 @@ void Application::triggerAdvance(ClampTarget target) {
         std::string(clampName) + " = " + clampName + "->next; // -> \"" + nextValue + "\"");
     saveSandbox();
 
-    const auto enqueueAnimation = [this](
-                                      const NodeReference& node,
-                                      view::NodeViewState& visual,
-                                      float startX,
-                                      float startY,
-                                      float targetX,
-                                      float targetY) {
-        if (std::abs(targetX - startX) < 0.5f && std::abs(targetY - startY) < 0.5f) {
-            return;
-        }
-        visual.x = startX;
-        visual.y = startY;
-        m_NodeAnimations.push_back(
-            {
-                .node = node,
-                .startX = startX,
-                .startY = startY,
-                .targetX = targetX,
-                .targetY = targetY,
-                .progress = 0.0f,
-            });
-    };
-    enqueueAnimation(previousNode, prevVisual, prevStartX, prevStartY, prevTargetX, prevTargetY);
-    enqueueAnimation(nextNode, nextVisual, nextStartX, nextStartY, nextTargetX, nextTargetY);
+    enqueueNodeAnimation(previousNode, prevStartX, prevStartY, prevTargetX, prevTargetY);
+    enqueueNodeAnimation(nextNode, nextStartX, nextStartY, nextTargetX, nextTargetY);
 }
 
 void Application::pushNodeUpstreamFromClamp(
@@ -1630,6 +1608,29 @@ void Application::finishNodeAnimations() {
         visual.y = animation.targetY;
     }
     m_NodeAnimations.clear();
+}
+
+void Application::enqueueNodeAnimation(
+    const NodeReference& node,
+    float startX,
+    float startY,
+    float targetX,
+    float targetY) {
+    if (std::abs(targetX - startX) < 0.5f && std::abs(targetY - startY) < 0.5f) {
+        return;
+    }
+    view::NodeViewState& visual = findNodeVisual(node.example->nodes, node.id);
+    visual.x = startX;
+    visual.y = startY;
+    m_NodeAnimations.push_back(
+        {
+            .node = node,
+            .startX = startX,
+            .startY = startY,
+            .targetX = targetX,
+            .targetY = targetY,
+            .progress = 0.0f,
+        });
 }
 
 void Application::raiseInDrawOrder(const NodeReference& node) {
@@ -2506,10 +2507,42 @@ void Application::spawnNodeAtClamp(ClampTarget target) {
 
 void Application::toggleDeck(const NodeReference& lead) {
     if (const std::optional<std::size_t> index = deckIndexForLead(lead)) {
+        struct UnfoldStep {
+            NodeReference node;
+            float startX;
+            float startY;
+            float targetX;
+            float targetY;
+        };
+        std::vector<UnfoldStep> steps;
+        {
+            const DeckState& deck = m_Decks.at(*index);
+            steps.reserve(deck.members.size());
+            for (const DeckMember& member : deck.members) {
+                const view::NodeViewState& visual =
+                    findNodeVisual(deck.lead.example->nodes, member.id);
+                steps.push_back(
+                    {
+                        .node = {.example = deck.lead.example, .id = member.id},
+                        .startX = visual.x,
+                        .startY = visual.y,
+                        .targetX = member.originalX,
+                        .targetY = member.originalY,
+                    });
+            }
+        }
         const std::string leadExpr = pointerExpressionForNode(lead, true, true);
         expandDeck(*index);
         recordCode("// [UNCLIP] unfolded deck after " + leadExpr, CodeEntryKind::Comment);
         saveSandbox();
+        for (const UnfoldStep& step : steps) {
+            enqueueNodeAnimation(
+                step.node,
+                step.startX,
+                step.startY,
+                step.targetX,
+                step.targetY);
+        }
         return;
     }
     if (isDeckMember(lead)) {
@@ -2542,12 +2575,24 @@ void Application::toggleDeck(const NodeReference& lead) {
     const std::size_t foldedCount = deck.members.size();
     const std::string leadExpr = pointerExpressionForNode(lead, true, true);
     m_Decks.push_back(std::move(deck));
-    applyDeckLayout(m_Decks.back());
+    const DeckState& createdDeck = m_Decks.back();
+    applyDeckLayout(createdDeck);
     recordCode(
         "// [CLIP] folded " + std::to_string(foldedCount) +
             (foldedCount == 1 ? " node after " : " nodes after ") + leadExpr,
         CodeEntryKind::Comment);
     saveSandbox();
+
+    for (const DeckMember& member : createdDeck.members) {
+        const view::NodeViewState& visual =
+            findNodeVisual(createdDeck.lead.example->nodes, member.id);
+        enqueueNodeAnimation(
+            {.example = createdDeck.lead.example, .id = member.id},
+            member.originalX,
+            member.originalY,
+            visual.x,
+            visual.y);
+    }
 }
 
 void Application::expandDeck(std::size_t index) {
