@@ -11,11 +11,13 @@ void Input::init(Window* window) {
     glfwSetCursorPosCallback(nativeWin, cursorPosCallback);
     glfwSetMouseButtonCallback(nativeWin, mouseButtonCallback);
     glfwSetKeyCallback(nativeWin, keyCallback);
+    glfwSetScrollCallback(nativeWin, scrollCallback);
 }
 
 void Input::update() {
     s_MouseButtonsPrevious = s_MouseButtonsCurrent;
     s_KeysPrevious = s_KeysCurrent;
+    s_ScrollDeltaY = 0.0f;
 }
 
 glm::vec2 Input::getMousePosition() {
@@ -49,6 +51,10 @@ bool Input::isKeyJustPressed(int key) {
 
 bool Input::isMouseInsideCanvas() {
     return s_MouseInCanvas;
+}
+
+float Input::getScrollDeltaY() {
+    return s_ScrollDeltaY;
 }
 
 void Input::cursorPosCallback(GLFWwindow* /*window*/, double xpos, double ypos) {
@@ -94,6 +100,10 @@ void Input::keyCallback(GLFWwindow* /*window*/, int key, int /*scancode*/, int a
     if (key >= 0 && key <= GLFW_KEY_LAST) {
         s_KeysCurrent[key] = (action != GLFW_RELEASE);
     }
+}
+
+void Input::scrollCallback(GLFWwindow* /*window*/, double /*xoffset*/, double yoffset) {
+    s_ScrollDeltaY += static_cast<float>(yoffset);
 }
 
 } // namespace game::core

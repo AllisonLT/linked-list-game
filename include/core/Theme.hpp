@@ -69,6 +69,14 @@ struct Theme {
             render::Color face;
             render::Color handle;
             render::Color label;
+            render::Color codeBackground;
+            render::Color codeHeader;
+            render::Color codeBorder;
+            render::Color codeText;
+            render::Color codeMuted;
+            render::Color codeActiveLine;
+            render::Color codeErrorLine;
+            render::Color codeErrorText;
         };
 
         render::Color border;

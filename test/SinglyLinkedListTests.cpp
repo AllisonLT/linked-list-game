@@ -1,3 +1,4 @@
+#include "core/CodeLog.hpp"
 #include "core/SandboxState.hpp"
 #include "core/Theme.hpp"
 #include "render/CardHitTest.hpp"
@@ -331,6 +332,36 @@ void testLoadsThemeFromJson() {
     require(
         theme.workbench.clamp.dropPreview.blue == 0.95f,
         "theme loads the clamp drop preview color");
+    require(
+        theme.workbench.drawers.codeActiveLine.blue == 0.47f,
+        "theme loads code drawer panel colors");
+}
+
+void testCodeLogAutoScrollsAndClears() {
+    game::core::CodeLog log;
+    require(log.empty() && log.scrollOffset() == 0, "code log starts empty at top");
+
+    for (int index = 1; index <= 9; ++index) {
+        log.push("curr = curr->next; // step " + std::to_string(index), game::core::CodeEntryKind::Statement, 6);
+    }
+    require(log.size() == 9, "code log retains pushed statements");
+    require(log.scrollOffset() == 3, "code log auto-scrolls to keep newest line visible");
+
+    log.scrollBy(-2, 6);
+    require(log.scrollOffset() == 1, "code log scrolls upward within bounds");
+    log.scrollBy(-10, 6);
+    require(log.scrollOffset() == 0, "code log clamps scroll offset at top");
+    log.scrollBy(20, 6);
+    require(log.scrollOffset() == 3, "code log clamps scroll offset at bottom");
+
+    log.push("// [STOP] curr->next is nullptr", game::core::CodeEntryKind::Error, 6);
+    require(
+        log.entries().back().kind == game::core::CodeEntryKind::Error &&
+            log.scrollOffset() == 4,
+        "code log preserves entry kind and scrolls to latest entry");
+
+    log.clear();
+    require(log.empty() && log.scrollOffset() == 0, "clearing code log resets entries and scroll");
 }
 
 void testPersistsSandboxState() {
@@ -436,5 +467,6 @@ int main() {
     testDefinesNodeLayout();
     testClampsCardCenterToCanvas();
     testLoadsThemeFromJson();
+    testCodeLogAutoScrollsAndClears();
     testPersistsSandboxState();
 }
