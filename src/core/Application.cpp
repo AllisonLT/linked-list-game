@@ -343,10 +343,23 @@ void Application::render() {
     if (m_CodeDrawerOpenAmount > 0.001f) {
         drawCodeDrawer();
         if (m_DragState) {
-            for (const DraggedNode& downstreamNode : m_DragState->downstreamNodes) {
-                drawNode({.example = m_DragState->node.example, .id = downstreamNode.id});
+            for (auto downstream = m_DragState->downstreamNodes.rbegin();
+                 downstream != m_DragState->downstreamNodes.rend();
+                 ++downstream) {
+                drawNode({.example = m_DragState->node.example, .id = downstream->id});
             }
             drawNode(m_DragState->node);
+            if (const std::optional<model::NodeId> headId = m_CorrectExample.list.head()) {
+                const bool headIsDragged =
+                    m_DragState->node.id == *headId ||
+                    std::any_of(
+                        m_DragState->downstreamNodes.begin(),
+                        m_DragState->downstreamNodes.end(),
+                        [headId](const DraggedNode& candidate) { return candidate.id == *headId; });
+                if (headIsDragged) {
+                    drawHeadIndicator(m_CorrectExample);
+                }
+            }
         }
     }
     drawTapePreview();
