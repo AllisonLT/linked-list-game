@@ -145,9 +145,15 @@ constexpr render::Rectangle TEMP_ADVANCE_TOOL_SLOT{
 constexpr int CIRCLE_SEGMENTS = 24;
 constexpr float PI = 3.14159265358979323846f;
 constexpr float ADVANCE_FEEDBACK_DURATION = 0.5f;
+constexpr float ADVANCE_ANIMATION_DURATION = 0.18f;
 constexpr float SCISSORS_POINTER_HIT_RADIUS = 20.0f;
 constexpr float TAPE_DRAG_THRESHOLD = 8.0f;
 constexpr float DECK_OFFSET_STEP = 16.0f;
+constexpr std::size_t MAX_VISIBLE_DECK_LAYERS = 5;
+constexpr float CURR_ADVANCE_STAGING_X = 520.0f;
+constexpr float CURR_ADVANCE_STAGING_Y = CURR_CLAMP_SLOT.y + 10.0f;
+constexpr float TEMP_ADVANCE_STAGING_X = 1030.0f;
+constexpr float TEMP_ADVANCE_STAGING_Y = TEMP_CLAMP_SLOT.y + 245.0f;
 
 constexpr bool isPointInsideRectangle(
     const render::Rectangle& rectangle,
@@ -283,6 +289,23 @@ void Application::update(float deltaTime) {
             std::max(drawerTarget, m_CodeDrawerOpenAmount - deltaTime * drawerAnimationSpeed);
     }
 
+    if (!m_NodeAnimations.empty()) {
+        for (NodeMoveAnimation& animation : m_NodeAnimations) {
+            animation.progress = std::min(
+                1.0f,
+                animation.progress + (deltaTime / ADVANCE_ANIMATION_DURATION));
+            const float inv = 1.0f - animation.progress;
+            const float eased = 1.0f - (inv * inv * inv);
+            view::NodeViewState& visual =
+                findNodeVisual(animation.node.example->nodes, animation.node.id);
+            visual.x = animation.startX + (animation.targetX - animation.startX) * eased;
+            visual.y = animation.startY + (animation.targetY - animation.startY) * eased;
+        }
+        std::erase_if(
+            m_NodeAnimations,
+            [](const NodeMoveAnimation& animation) { return animation.progress >= 1.0f; });
+    }
+
     const glm::vec2 mouse = Input::getMousePosition();
     std::ostringstream title;
     title << "Linked List Game | Canvas mouse: (" << static_cast<int>(mouse.x) << ", "
@@ -334,6 +357,9 @@ void Application::render() {
 void Application::updateInteraction() {
     const glm::vec2 mouse = Input::getMousePosition();
     const bool leftJustPressed = Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT);
+    if (leftJustPressed) {
+        finishNodeAnimations();
+    }
 
     if (m_CodeDrawerOpenAmount > 0.5f && Input::isMouseInsideCanvas() &&
         isPointInsideRectangle(codeDrawerBoundsRect(), mouse.x, mouse.y)) {
@@ -407,19 +433,7 @@ void Application::updateInteraction() {
         m_DragState.reset();
         m_TapeDrag.reset();
     } else if (clickedAdvance && !nodeHasInputPriority) {
-        if (*clickedAdvance == ClampTarget::Curr) {
-            triggerAdvance(
-                "curr",
-                m_CurrNode,
-                m_CurrAdvanceFeedback,
-                m_CurrAdvanceFeedbackRemaining);
-        } else {
-            triggerAdvance(
-                "temp",
-                m_TempNode,
-                m_TempAdvanceFeedback,
-                m_TempAdvanceFeedbackRemaining);
-        }
+        triggerAdvance(*clickedAdvance);
         m_DragState.reset();
         m_TapeDrag.reset();
     } else if (clickedEmptyClampSlot && !nodeHasInputPriority) {
@@ -1390,34 +1404,234 @@ void Application::drawTapePreview() const {
         1.0f);
 }
 
-void Application::triggerAdvance(
-    const char* clampName,
-    std::optional<NodeReference>& attachedNode,
-    AdvanceFeedback& feedback,
-    float& feedbackRemaining) {
+void Application::triggerAdvance(ClampTarget target) {
+    finishNodeAnimations();
+
+    const char* clampName = target == ClampTarget::Curr ? "curr" : "temp";
+    const render::Rectangle& slot =
+        target == ClampTarget::Curr ? CURR_CLAMP_SLOT : TEMP_CLAMP_SLOT;
+    std::optional<NodeReference>& attachedNode =
+        target == ClampTarget::Curr ? m_CurrNode : m_TempNode;
+    const std::optional<NodeReference>& otherAttachedNode =
+        target == ClampTarget::Curr ? m_TempNode : m_CurrNode;
+    AdvanceFeedback& feedback =
+        target == ClampTarget::Curr ? m_CurrAdvanceFeedback : m_TempAdvanceFeedback;
+    float& feedbackRemaining = target == ClampTarget::Curr ? m_CurrAdvanceFeedbackRemaining
+                                                           : m_TempAdvanceFeedbackRemaining;
+
     feedback = AdvanceFeedback::Error;
+    feedbackRemaining = ADVANCE_FEEDBACK_DURATION;
+
     if (!attachedNode) {
         recordCode(
             std::string("// [ERROR] ") + clampName + " is nullptr; cannot read " + clampName +
                 "->next",
             CodeEntryKind::Error);
-    } else {
-        const std::optional<model::NodeId> nextNodeId =
-            attachedNode->example->list.node(attachedNode->id).next;
-        if (nextNodeId) {
-            const std::string& nextValue = attachedNode->example->list.node(*nextNodeId).value;
-            attachedNode = {.example = attachedNode->example, .id = *nextNodeId};
-            feedback = AdvanceFeedback::Activated;
-            recordCode(
-                std::string(clampName) + " = " + clampName + "->next; // -> \"" + nextValue + "\"");
-            saveSandbox();
+        return;
+    }
+
+    const NodeReference previousNode = *attachedNode;
+    const std::optional<model::NodeId> nextNodeId =
+        previousNode.example->list.node(previousNode.id).next;
+    if (!nextNodeId) {
+        recordCode(
+            std::string("// [STOP] ") + clampName + "->next is nullptr",
+            CodeEntryKind::Error);
+        return;
+    }
+
+    const NodeReference nextNode{.example = previousNode.example, .id = *nextNodeId};
+    const std::string& nextValue = nextNode.example->list.node(nextNode.id).value;
+
+    // Self-loop: keep the node clamped in place without folding or moving it.
+    if (nextNode.id == previousNode.id) {
+        feedback = AdvanceFeedback::Activated;
+        recordCode(
+            std::string(clampName) + " = " + clampName + "->next; // -> \"" + nextValue +
+            "\" (self)");
+        saveSandbox();
+        return;
+    }
+
+    // Ensure neither the outgoing nor incoming node is currently folded inside a deck.
+    expandDeckContaining(nextNode);
+    expandDeckContaining(previousNode);
+
+    const view::NodeViewState& prevVisualBefore =
+        findNodeVisual(previousNode.example->nodes, previousNode.id);
+    const view::NodeViewState& nextVisualBefore =
+        findNodeVisual(nextNode.example->nodes, nextNode.id);
+    const float prevStartX = prevVisualBefore.x;
+    const float prevStartY = prevVisualBefore.y;
+    const float nextStartX = nextVisualBefore.x;
+    const float nextStartY = nextVisualBefore.y;
+
+    const bool prevHeldByOtherClamp =
+        otherAttachedNode && otherAttachedNode->example == previousNode.example &&
+        otherAttachedNode->id == previousNode.id;
+    const bool nextHeldByOtherClamp =
+        otherAttachedNode && otherAttachedNode->example == nextNode.example &&
+        otherAttachedNode->id == nextNode.id;
+
+    if (!nextHeldByOtherClamp) {
+        m_PreClampPositions[nextNode.id] = {nextStartX, nextStartY};
+    }
+
+    attachedNode = nextNode;
+
+    if (!prevHeldByOtherClamp) {
+        pushNodeUpstreamFromClamp(previousNode, nextNode, target);
+    }
+
+    if (!nextHeldByOtherClamp) {
+        view::NodeViewState& nextVisual = findNodeVisual(nextNode.example->nodes, nextNode.id);
+        nextVisual.x = slot.x;
+        nextVisual.y = slot.y;
+        raiseInDrawOrder(nextNode);
+    }
+
+    view::NodeViewState& prevVisual = findNodeVisual(previousNode.example->nodes, previousNode.id);
+    view::NodeViewState& nextVisual = findNodeVisual(nextNode.example->nodes, nextNode.id);
+    const float prevTargetX = prevVisual.x;
+    const float prevTargetY = prevVisual.y;
+    const float nextTargetX = nextVisual.x;
+    const float nextTargetY = nextVisual.y;
+
+    feedback = AdvanceFeedback::Activated;
+    recordCode(
+        std::string(clampName) + " = " + clampName + "->next; // -> \"" + nextValue + "\"");
+    saveSandbox();
+
+    const auto enqueueAnimation = [this](
+                                      const NodeReference& node,
+                                      view::NodeViewState& visual,
+                                      float startX,
+                                      float startY,
+                                      float targetX,
+                                      float targetY) {
+        if (std::abs(targetX - startX) < 0.5f && std::abs(targetY - startY) < 0.5f) {
+            return;
+        }
+        visual.x = startX;
+        visual.y = startY;
+        m_NodeAnimations.push_back(
+            {
+                .node = node,
+                .startX = startX,
+                .startY = startY,
+                .targetX = targetX,
+                .targetY = targetY,
+                .progress = 0.0f,
+            });
+    };
+    enqueueAnimation(previousNode, prevVisual, prevStartX, prevStartY, prevTargetX, prevTargetY);
+    enqueueAnimation(nextNode, nextVisual, nextStartX, nextStartY, nextTargetX, nextTargetY);
+}
+
+void Application::pushNodeUpstreamFromClamp(
+    const NodeReference& previousNode,
+    const NodeReference& nextNode,
+    ClampTarget target) {
+    view::NodeViewState& prevVisual = findNodeVisual(previousNode.example->nodes, previousNode.id);
+
+    if (const std::optional<NodeReference> upstream =
+            findUpstreamPredecessor(previousNode, nextNode.id)) {
+        std::size_t targetDeckIndex = 0;
+        if (const std::optional<std::size_t> existingDeck = deckIndexContaining(*upstream)) {
+            targetDeckIndex = *existingDeck;
         } else {
-            recordCode(
-                std::string("// [STOP] ") + clampName + "->next is nullptr",
-                CodeEntryKind::Error);
+            m_Decks.push_back(DeckState{.lead = *upstream});
+            targetDeckIndex = m_Decks.size() - 1;
+        }
+
+        DeckState& deck = m_Decks.at(targetDeckIndex);
+        const view::NodeViewState& leadVisual =
+            findNodeVisual(deck.lead.example->nodes, deck.lead.id);
+
+        glm::vec2 unfoldPosition{};
+        if (const auto stored = m_PreClampPositions.find(previousNode.id);
+            stored != m_PreClampPositions.end()) {
+            unfoldPosition = stored->second;
+        } else {
+            const float memberOffset = static_cast<float>(deck.members.size() + 1) * 260.0f;
+            const render::Rectangle fallback = render::clampCardToCanvas(
+                leadVisual.x + memberOffset,
+                DRAWER_Y + DRAWER_HEIGHT + 40.0f,
+                Window::TARGET_WIDTH,
+                Window::TARGET_HEIGHT);
+            unfoldPosition = {fallback.x, fallback.y};
+        }
+
+        deck.members.push_back(
+            {
+                .id = previousNode.id,
+                .originalX = unfoldPosition.x,
+                .originalY = unfoldPosition.y,
+            });
+        applyDeckLayout(deck);
+        return;
+    }
+
+    // No un-clamped upstream card yet: push out to the left staging position so subsequent
+    // advances can tuck under this card as an upstream deck.
+    prevVisual.x =
+        target == ClampTarget::Curr ? CURR_ADVANCE_STAGING_X : TEMP_ADVANCE_STAGING_X;
+    prevVisual.y =
+        target == ClampTarget::Curr ? CURR_ADVANCE_STAGING_Y : TEMP_ADVANCE_STAGING_Y;
+}
+
+std::optional<Application::NodeReference> Application::findUpstreamPredecessor(
+    const NodeReference& node,
+    model::NodeId excludedId) const {
+    std::optional<NodeReference> fallback;
+    for (auto iterator = m_DrawOrder.rbegin(); iterator != m_DrawOrder.rend(); ++iterator) {
+        if (iterator->example != node.example || iterator->id == node.id ||
+            iterator->id == excludedId) {
+            continue;
+        }
+        if (isNodeClamped(*iterator)) {
+            continue;
+        }
+        if (iterator->example->list.node(iterator->id).next != node.id) {
+            continue;
+        }
+        // Prefer an upstream node that is already part of a deck so we keep extending it.
+        if (deckIndexContaining(*iterator).has_value()) {
+            return *iterator;
+        }
+        if (!fallback) {
+            fallback = *iterator;
         }
     }
-    feedbackRemaining = ADVANCE_FEEDBACK_DURATION;
+    return fallback;
+}
+
+void Application::finishNodeAnimations() {
+    for (const NodeMoveAnimation& animation : m_NodeAnimations) {
+        if (!animation.node.example->list.contains(animation.node.id)) {
+            continue;
+        }
+        view::NodeViewState& visual =
+            findNodeVisual(animation.node.example->nodes, animation.node.id);
+        visual.x = animation.targetX;
+        visual.y = animation.targetY;
+    }
+    m_NodeAnimations.clear();
+}
+
+void Application::raiseInDrawOrder(const NodeReference& node) {
+    const auto iterator = std::find_if(
+        m_DrawOrder.begin(),
+        m_DrawOrder.end(),
+        [&node](const NodeReference& candidate) {
+            return candidate.example == node.example && candidate.id == node.id;
+        });
+    if (iterator == m_DrawOrder.end()) {
+        throw std::logic_error("Missing node from draw order");
+    }
+    const NodeReference selected = *iterator;
+    m_DrawOrder.erase(iterator);
+    m_DrawOrder.push_back(selected);
 }
 
 void Application::drawClamp(
@@ -2189,6 +2403,10 @@ void Application::attachDraggedNodeToClamp(
         ejectedNode.y = ejectionPosition.y;
     }
 
+    if (!m_DragState->startedInCurr && !m_DragState->startedInTemp) {
+        m_PreClampPositions[m_DragState->node.id] = {m_DragState->initialX, m_DragState->initialY};
+    }
+
     const float snapDeltaX = slot.x - node.x;
     const float snapDeltaY = slot.y - node.y;
     node.x = slot.x;
@@ -2225,6 +2443,10 @@ void Application::deleteNode(const NodeReference& node) {
         m_TapeDrag.reset();
     }
 
+    std::erase_if(
+        m_NodeAnimations,
+        [&matches](const NodeMoveAnimation& animation) { return matches(animation.node); });
+    m_PreClampPositions.erase(node.id);
     std::erase_if(m_DrawOrder, matches);
     std::erase_if(
         node.example->nodes,
@@ -2340,7 +2562,8 @@ void Application::applyDeckLayout(const DeckState& deck) {
     for (std::size_t index = 0; index < deck.members.size(); ++index) {
         view::NodeViewState& visual =
             findNodeVisual(deck.lead.example->nodes, deck.members.at(index).id);
-        const float offset = DECK_OFFSET_STEP * static_cast<float>(index + 1);
+        const float offset =
+            DECK_OFFSET_STEP * static_cast<float>(std::min(index + 1, MAX_VISIBLE_DECK_LAYERS));
         visual.x = leadVisual.x + offset;
         visual.y = leadVisual.y - offset;
     }
@@ -2494,6 +2717,8 @@ void Application::applySandboxState(const SandboxState& state) {
     m_HoveredTapeSource.reset();
     m_HoveredTapeTarget.reset();
     m_Decks.clear();
+    m_NodeAnimations.clear();
+    m_PreClampPositions.clear();
     m_HeldTool = HeldTool::None;
     m_CurrAdvanceFeedback = AdvanceFeedback::None;
     m_TempAdvanceFeedback = AdvanceFeedback::None;

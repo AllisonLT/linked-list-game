@@ -11,11 +11,13 @@
 #include "render/CardHitTest.hpp"
 #include "render/NodeLayout.hpp"
 #include "view/NodeViewState.hpp"
+#include <glm/vec2.hpp>
 #include <memory>
 #include <filesystem>
 #include <optional>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace game::core {
@@ -96,6 +98,15 @@ private:
         std::vector<DeckMember> members;
     };
 
+    struct NodeMoveAnimation {
+        NodeReference node;
+        float startX = 0.0f;
+        float startY = 0.0f;
+        float targetX = 0.0f;
+        float targetY = 0.0f;
+        float progress = 0.0f;
+    };
+
     void processInput();
     void update(float deltaTime);
     void render();
@@ -122,11 +133,16 @@ private:
         const std::optional<NodeReference>& attachedNode) const;
     void drawHeldTool() const;
     void drawTapePreview() const;
-    void triggerAdvance(
-        const char* clampName,
-        std::optional<NodeReference>& attachedNode,
-        AdvanceFeedback& feedback,
-        float& feedbackRemaining);
+    void triggerAdvance(ClampTarget target);
+    void pushNodeUpstreamFromClamp(
+        const NodeReference& previousNode,
+        const NodeReference& nextNode,
+        ClampTarget target);
+    [[nodiscard]] std::optional<NodeReference> findUpstreamPredecessor(
+        const NodeReference& node,
+        model::NodeId excludedId) const;
+    void finishNodeAnimations();
+    void raiseInDrawOrder(const NodeReference& node);
     void drawNodeCard(const ListExample& example, const view::NodeViewState& node) const;
     void drawNodeText(const ListExample& example, const view::NodeViewState& node) const;
     void drawExampleConnections(const ListExample& example) const;
@@ -238,6 +254,8 @@ private:
     std::optional<NodeReference> m_HoveredTapeSource;
     std::optional<NodeReference> m_HoveredTapeTarget;
     std::vector<DeckState> m_Decks;
+    std::vector<NodeMoveAnimation> m_NodeAnimations;
+    std::unordered_map<model::NodeId, glm::vec2, model::NodeIdHash> m_PreClampPositions;
     HeldTool m_HeldTool = HeldTool::None;
     AdvanceFeedback m_CurrAdvanceFeedback = AdvanceFeedback::None;
     AdvanceFeedback m_TempAdvanceFeedback = AdvanceFeedback::None;
