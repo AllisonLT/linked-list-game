@@ -22,6 +22,30 @@ constexpr float WORKBENCH_WIDTH = Window::TARGET_WIDTH - (2.0f * WORKBENCH_X);
 constexpr float WORKBENCH_HEIGHT = (Window::TARGET_HEIGHT * 3.0f) / 5.0f;
 constexpr float DRAWER_Y = WORKBENCH_Y + WORKBENCH_HEIGHT;
 constexpr float DRAWER_HEIGHT = 50.0f;
+constexpr float CODE_DRAWER_X = 80.0f;
+constexpr float CODE_DRAWER_WIDTH = 1320.0f;
+constexpr float CODE_DRAWER_TRAY_HEIGHT = 248.0f;
+constexpr float CODE_DRAWER_HEADER_HEIGHT = 38.0f;
+constexpr float CODE_DRAWER_LINE_HEIGHT = 29.0f;
+constexpr std::size_t CODE_DRAWER_VISIBLE_LINES = 6;
+constexpr render::Rectangle CODE_DRAWER_SCROLL_UP_BUTTON{
+    CODE_DRAWER_X + CODE_DRAWER_WIDTH - 226.0f,
+    DRAWER_Y + 13.0f,
+    56.0f,
+    26.0f,
+};
+constexpr render::Rectangle CODE_DRAWER_SCROLL_DOWN_BUTTON{
+    CODE_DRAWER_X + CODE_DRAWER_WIDTH - 162.0f,
+    DRAWER_Y + 13.0f,
+    56.0f,
+    26.0f,
+};
+constexpr render::Rectangle CODE_DRAWER_CLEAR_BUTTON{
+    CODE_DRAWER_X + CODE_DRAWER_WIDTH - 98.0f,
+    DRAWER_Y + 13.0f,
+    76.0f,
+    26.0f,
+};
 constexpr float RUBBISH_BIN_X = 1660.0f;
 constexpr float RUBBISH_BIN_Y = DRAWER_Y + DRAWER_HEIGHT + 34.0f;
 constexpr float RUBBISH_BIN_WIDTH = 150.0f;
@@ -249,6 +273,16 @@ void Application::update(float deltaTime) {
     updateAdvanceFeedback(m_CurrAdvanceFeedback, m_CurrAdvanceFeedbackRemaining);
     updateAdvanceFeedback(m_TempAdvanceFeedback, m_TempAdvanceFeedbackRemaining);
 
+    constexpr float drawerAnimationSpeed = 6.5f;
+    const float drawerTarget = m_CodeDrawerOpen ? 1.0f : 0.0f;
+    if (m_CodeDrawerOpenAmount < drawerTarget) {
+        m_CodeDrawerOpenAmount =
+            std::min(drawerTarget, m_CodeDrawerOpenAmount + deltaTime * drawerAnimationSpeed);
+    } else if (m_CodeDrawerOpenAmount > drawerTarget) {
+        m_CodeDrawerOpenAmount =
+            std::max(drawerTarget, m_CodeDrawerOpenAmount - deltaTime * drawerAnimationSpeed);
+    }
+
     const glm::vec2 mouse = Input::getMousePosition();
     std::ostringstream title;
     title << "Linked List Game | Canvas mouse: (" << static_cast<int>(mouse.x) << ", "
@@ -283,6 +317,15 @@ void Application::render() {
     drawHeadIndicator(m_CorrectExample);
     drawClamp(CURR_CLAMP_CENTER_X, "curr", m_CurrNode);
     drawClamp(TEMP_CLAMP_CENTER_X, "temp", m_TempNode);
+    if (m_CodeDrawerOpenAmount > 0.001f) {
+        drawCodeDrawer();
+        if (m_DragState) {
+            for (const DraggedNode& downstreamNode : m_DragState->downstreamNodes) {
+                drawNode({.example = m_DragState->node.example, .id = downstreamNode.id});
+            }
+            drawNode(m_DragState->node);
+        }
+    }
     drawTapePreview();
     drawHeldTool();
     m_Window->endRender();
@@ -290,38 +333,89 @@ void Application::render() {
 
 void Application::updateInteraction() {
     const glm::vec2 mouse = Input::getMousePosition();
+    const bool leftJustPressed = Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT);
+
+    if (m_CodeDrawerOpenAmount > 0.5f && Input::isMouseInsideCanvas() &&
+        isPointInsideRectangle(codeDrawerBoundsRect(), mouse.x, mouse.y)) {
+        const float scrollY = Input::getScrollDeltaY();
+        if (scrollY > 0.0f) {
+            m_CodeLog.scrollBy(-1, CODE_DRAWER_VISIBLE_LINES);
+        } else if (scrollY < 0.0f) {
+            m_CodeLog.scrollBy(1, CODE_DRAWER_VISIBLE_LINES);
+        }
+    }
+
+    const bool openDrawerControlsActive = m_CodeDrawerOpen && m_CodeDrawerOpenAmount > 0.85f;
+    const bool clickedOpenCodeDrawerFace =
+        leftJustPressed && m_CodeDrawerOpenAmount > 0.05f &&
+        isPointInsideRectangle(codeDrawerFaceRect(), mouse.x, mouse.y);
+    const bool clickedCodeScrollUp =
+        leftJustPressed && openDrawerControlsActive &&
+        isPointInsideRectangle(CODE_DRAWER_SCROLL_UP_BUTTON, mouse.x, mouse.y);
+    const bool clickedCodeScrollDown =
+        leftJustPressed && openDrawerControlsActive &&
+        isPointInsideRectangle(CODE_DRAWER_SCROLL_DOWN_BUTTON, mouse.x, mouse.y);
+    const bool clickedCodeClear =
+        leftJustPressed && openDrawerControlsActive &&
+        isPointInsideRectangle(CODE_DRAWER_CLEAR_BUTTON, mouse.x, mouse.y);
+    const bool blockedByOpenCodeDrawer =
+        leftJustPressed && isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y);
+
     const std::optional<HeldTool> clickedTool =
-        Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT)
+        leftJustPressed
             ? toolAt(mouse.x, mouse.y)
             : std::nullopt;
     const std::optional<ClampTarget> clickedAdvance =
-        Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT)
+        leftJustPressed
             ? advanceToolAt(mouse.x, mouse.y)
             : std::nullopt;
     const std::optional<ClampTarget> clickedEmptyClampSlot =
-        Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT) &&
+        leftJustPressed &&
                 m_HeldTool == HeldTool::None
             ? emptyClampSlotAt(mouse.x, mouse.y)
             : std::nullopt;
     const bool clickedInit =
-        Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT) &&
+        leftJustPressed &&
         isInitButtonAt(mouse.x, mouse.y);
+    const bool clickedClosedCodeDrawerFace =
+        leftJustPressed && m_CodeDrawerOpenAmount <= 0.05f &&
+        isPointInsideRectangle(codeDrawerFaceRect(), mouse.x, mouse.y);
     const bool nodeHasInputPriority =
-        Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT) &&
+        leftJustPressed &&
         m_HeldTool == HeldTool::None &&
+        !isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y) &&
         findTopmostCard(mouse.x, mouse.y).has_value();
-    if (clickedTool && !nodeHasInputPriority) {
+
+    if (clickedOpenCodeDrawerFace) {
+        m_CodeDrawerOpen = !m_CodeDrawerOpen;
+        m_DragState.reset();
+        m_TapeDrag.reset();
+    } else if (clickedCodeScrollUp) {
+        m_CodeLog.scrollBy(-1, CODE_DRAWER_VISIBLE_LINES);
+    } else if (clickedCodeScrollDown) {
+        m_CodeLog.scrollBy(1, CODE_DRAWER_VISIBLE_LINES);
+    } else if (clickedCodeClear) {
+        m_CodeLog.clear();
+    } else if (blockedByOpenCodeDrawer) {
+        m_TapeDrag.reset();
+    } else if (clickedClosedCodeDrawerFace && !nodeHasInputPriority) {
+        m_CodeDrawerOpen = true;
+        m_DragState.reset();
+        m_TapeDrag.reset();
+    } else if (clickedTool && !nodeHasInputPriority) {
         m_HeldTool = m_HeldTool == *clickedTool ? HeldTool::None : *clickedTool;
         m_DragState.reset();
         m_TapeDrag.reset();
     } else if (clickedAdvance && !nodeHasInputPriority) {
         if (*clickedAdvance == ClampTarget::Curr) {
             triggerAdvance(
+                "curr",
                 m_CurrNode,
                 m_CurrAdvanceFeedback,
                 m_CurrAdvanceFeedbackRemaining);
         } else {
             triggerAdvance(
+                "temp",
                 m_TempNode,
                 m_TempAdvanceFeedback,
                 m_TempAdvanceFeedbackRemaining);
@@ -335,16 +429,18 @@ void Application::updateInteraction() {
     } else if (clickedInit && !nodeHasInputPriority) {
         resetSandbox();
     } else if (
-        Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT) &&
+        leftJustPressed &&
         m_HeldTool == HeldTool::Scissors) {
         if (const std::optional<NodeReference> scissorsTarget =
                 findScissorsTarget(mouse.x, mouse.y)) {
+            const std::string sourceExpr = pointerExpressionForNode(*scissorsTarget, true, true);
             expandDeckContaining(*scissorsTarget);
             scissorsTarget->example->list.setNext(scissorsTarget->id, std::nullopt);
+            recordCode(sourceExpr + "->next = nullptr;");
             saveSandbox();
         }
     } else if (m_HeldTool == HeldTool::Tape) {
-        if (Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT)) {
+        if (leftJustPressed) {
             if (const std::optional<NodeReference> source = findTapeOutput(mouse.x, mouse.y)) {
                 m_TapeDrag = {
                     .source = *source,
@@ -353,9 +449,13 @@ void Application::updateInteraction() {
                 };
             } else if (m_TapeDrag) {
                 if (const std::optional<NodeReference> target = findTapeTarget(mouse.x, mouse.y)) {
+                    const std::string sourceExpr =
+                        pointerExpressionForNode(m_TapeDrag->source, true, true);
+                    const std::string targetExpr = pointerExpressionForNode(*target, true, true);
                     expandDeckContaining(m_TapeDrag->source);
                     expandDeckContaining(*target);
                     m_TapeDrag->source.example->list.setNext(m_TapeDrag->source.id, target->id);
+                    recordCode(sourceExpr + "->next = " + targetExpr + ";");
                     saveSandbox();
                 }
                 m_TapeDrag.reset();
@@ -374,24 +474,34 @@ void Application::updateInteraction() {
             m_TapeDrag && m_TapeDrag->isDragging &&
             Input::isMouseButtonJustReleased(GLFW_MOUSE_BUTTON_LEFT)) {
             if (const std::optional<NodeReference> target = findTapeTarget(mouse.x, mouse.y)) {
+                const std::string sourceExpr =
+                    pointerExpressionForNode(m_TapeDrag->source, true, true);
+                const std::string targetExpr = pointerExpressionForNode(*target, true, true);
                 expandDeckContaining(m_TapeDrag->source);
                 expandDeckContaining(*target);
                 m_TapeDrag->source.example->list.setNext(m_TapeDrag->source.id, target->id);
+                recordCode(sourceExpr + "->next = " + targetExpr + ";");
                 saveSandbox();
             }
             m_TapeDrag.reset();
         }
     } else if (
-        Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT) &&
+        leftJustPressed &&
         m_HeldTool == HeldTool::Paperclip) {
         if (const std::optional<NodeReference> lead = findTopmostCard(mouse.x, mouse.y)) {
             toggleDeck(*lead);
         }
     } else if (
-        Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT) &&
+        leftJustPressed &&
         m_HeldTool == HeldTool::None) {
         const std::optional<NodeReference> hitNode = findTopmostCard(mouse.x, mouse.y);
         if (hitNode) {
+            const bool startedInCurr =
+                m_CurrNode && m_CurrNode->example == hitNode->example &&
+                m_CurrNode->id == hitNode->id;
+            const bool startedInTemp =
+                m_TempNode && m_TempNode->example == hitNode->example &&
+                m_TempNode->id == hitNode->id;
             bringToFront(*hitNode);
             m_SelectedNode = *hitNode;
             view::NodeViewState& node = findNodeVisual(hitNode->example->nodes, hitNode->id);
@@ -417,6 +527,8 @@ void Application::updateInteraction() {
                 .offsetY = mouse.y - node.y,
                 .initialX = node.x,
                 .initialY = node.y,
+                .startedInCurr = startedInCurr,
+                .startedInTemp = startedInTemp,
                 .downstreamNodes = std::move(downstreamNodes),
             };
         } else {
@@ -455,12 +567,59 @@ void Application::updateInteraction() {
             const float centerX = node.x + (render::NODE_CARD_WIDTH / 2.0f);
             const float centerY = node.y + (render::NODE_CARD_HEIGHT / 2.0f);
             if (isRubbishBinDropTarget()) {
+                const std::string& nodeVal =
+                    m_DragState->node.example->list.node(m_DragState->node.id).value;
+                if (m_DragState->startedInCurr) {
+                    recordCode("delete curr; curr = nullptr; // \"" + nodeVal + "\"");
+                } else if (m_DragState->startedInTemp) {
+                    recordCode("delete temp; temp = nullptr; // \"" + nodeVal + "\"");
+                } else if (m_DragState->node.example->list.head() == m_DragState->node.id) {
+                    recordCode("delete head; head = nullptr; // \"" + nodeVal + "\"");
+                } else {
+                    recordCode(
+                        "delete node_" + std::to_string(m_DragState->node.id.value) +
+                        "; // \"" + nodeVal + "\"");
+                }
                 deleteNode(m_DragState->node);
             } else {
-                if (isPointInsideRectangle(CURR_CLAMP_SLOT, centerX, centerY)) {
+                const bool droppedInCurr = isPointInsideRectangle(CURR_CLAMP_SLOT, centerX, centerY);
+                const bool droppedInTemp =
+                    !droppedInCurr && isPointInsideRectangle(TEMP_CLAMP_SLOT, centerX, centerY);
+                const std::string& nodeVal =
+                    m_DragState->node.example->list.node(m_DragState->node.id).value;
+                if (droppedInCurr) {
+                    if (!m_DragState->startedInCurr) {
+                        if (m_DragState->startedInTemp) {
+                            recordCode("curr = temp; temp = nullptr;");
+                        } else {
+                            const std::string expr =
+                                pointerExpressionForNode(m_DragState->node, false, true);
+                            const std::string suffix =
+                                expr.rfind("node_", 0) == 0 ? (" // \"" + nodeVal + "\"") : "";
+                            recordCode("curr = " + expr + ";" + suffix);
+                        }
+                    }
                     attachDraggedNodeToClamp(m_CurrNode, CURR_CLAMP_SLOT);
-                } else if (isPointInsideRectangle(TEMP_CLAMP_SLOT, centerX, centerY)) {
+                } else if (droppedInTemp) {
+                    if (!m_DragState->startedInTemp) {
+                        if (m_DragState->startedInCurr) {
+                            recordCode("temp = curr; curr = nullptr;");
+                        } else {
+                            const std::string expr =
+                                pointerExpressionForNode(m_DragState->node, true, false);
+                            const std::string suffix =
+                                expr.rfind("node_", 0) == 0 ? (" // \"" + nodeVal + "\"") : "";
+                            recordCode("temp = " + expr + ";" + suffix);
+                        }
+                    }
                     attachDraggedNodeToClamp(m_TempNode, TEMP_CLAMP_SLOT);
+                } else {
+                    if (m_DragState->startedInCurr) {
+                        recordCode("curr = nullptr; // unclamped");
+                    }
+                    if (m_DragState->startedInTemp) {
+                        recordCode("temp = nullptr; // unclamped");
+                    }
                 }
                 updateDeckOriginalPositions(*m_DragState);
             }
@@ -482,6 +641,10 @@ void Application::updateHoveredNode() {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
+    if (isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y)) {
+        m_HoveredNode.reset();
+        return;
+    }
     m_HoveredNode = findTopmostCard(mouse.x, mouse.y);
 }
 
@@ -492,6 +655,10 @@ void Application::updateHoveredScissorsTarget() {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
+    if (isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y)) {
+        m_HoveredScissorsTarget.reset();
+        return;
+    }
     m_HoveredScissorsTarget = findScissorsTarget(mouse.x, mouse.y);
 }
 
@@ -502,6 +669,10 @@ void Application::updateHoveredTapeTarget() {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
+    if (isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y)) {
+        m_HoveredTapeTarget.reset();
+        return;
+    }
     m_HoveredTapeTarget = findTapeTarget(mouse.x, mouse.y);
 }
 
@@ -512,6 +683,10 @@ void Application::updateHoveredTapeSource() {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
+    if (isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y)) {
+        m_HoveredTapeSource.reset();
+        return;
+    }
     m_HoveredTapeSource = findTapeOutput(mouse.x, mouse.y);
 }
 
@@ -580,7 +755,10 @@ void Application::drawWorkbench() const {
     drawTemplateScroll();
     drawToolbox();
     drawRubbishBin();
-    drawDrawers();
+    drawHintDrawer();
+    if (m_CodeDrawerOpenAmount <= 0.001f) {
+        drawCodeDrawer();
+    }
 }
 
 void Application::drawToolbox() const {
@@ -932,19 +1110,9 @@ void Application::drawRubbishBin() const {
         m_Theme->workbench.rubbishBin.label.alpha);
 }
 
-void Application::drawDrawers() const {
-    constexpr render::Rectangle codeDrawer{80.0f, DRAWER_Y, 1320.0f, DRAWER_HEIGHT};
+void Application::drawHintDrawer() const {
     constexpr render::Rectangle hintDrawer{1450.0f, DRAWER_Y, 380.0f, DRAWER_HEIGHT};
 
-    drawRectangle(
-        {
-            codeDrawer.x - 6.0f,
-            codeDrawer.y - 6.0f,
-            codeDrawer.width + 12.0f,
-            codeDrawer.height + 12.0f,
-        },
-        m_Theme->workbench.drawers.frame);
-    drawRectangle(codeDrawer, m_Theme->workbench.drawers.face);
     drawRectangle(
         {
             hintDrawer.x - 6.0f,
@@ -954,14 +1122,6 @@ void Application::drawDrawers() const {
         },
         m_Theme->workbench.drawers.frame);
     drawRectangle(hintDrawer, m_Theme->workbench.drawers.face);
-    drawRectangle(
-        {
-            codeDrawer.x + (codeDrawer.width / 2.0f) - 70.0f,
-            codeDrawer.y + 20.0f,
-            140.0f,
-            10.0f,
-        },
-        m_Theme->workbench.drawers.handle);
     if (isKeyTargetHovered()) {
         drawRectangle(
             HINT_DRAWER_KEY_TARGET,
@@ -973,14 +1133,6 @@ void Application::drawDrawers() const {
             ? m_Theme->workbench.toolbox.selected
             : m_Theme->workbench.drawers.handle);
     m_RobotoMonoPointerTextRenderer->draw(
-        "CODE DRAWER",
-        codeDrawer.x + 36.0f,
-        codeDrawer.y + 37.0f,
-        m_Theme->workbench.drawers.label.red,
-        m_Theme->workbench.drawers.label.green,
-        m_Theme->workbench.drawers.label.blue,
-        m_Theme->workbench.drawers.label.alpha);
-    m_RobotoMonoPointerTextRenderer->draw(
         "[LOCKED] HINTS",
         hintDrawer.x + 38.0f,
         hintDrawer.y + 37.0f,
@@ -988,6 +1140,215 @@ void Application::drawDrawers() const {
         m_Theme->workbench.drawers.label.green,
         m_Theme->workbench.drawers.label.blue,
         m_Theme->workbench.drawers.label.alpha);
+}
+
+void Application::drawCodeDrawer() const {
+    const Theme::Workbench::Drawers& drawers = m_Theme->workbench.drawers;
+    const render::Rectangle face = codeDrawerFaceRect();
+    const float trayHeight = face.y - DRAWER_Y;
+
+    // Outer wooden drawer frame covering both the pulled-out tray and front face
+    drawRectangle(
+        {
+            CODE_DRAWER_X - 6.0f,
+            DRAWER_Y - 6.0f,
+            CODE_DRAWER_WIDTH + 12.0f,
+            trayHeight + DRAWER_HEIGHT + 12.0f,
+        },
+        drawers.frame);
+
+    if (trayHeight > 2.0f) {
+        // Wooden tray interior behind the code panel
+        drawRectangle(
+            {CODE_DRAWER_X, DRAWER_Y, CODE_DRAWER_WIDTH, trayHeight},
+            drawers.face);
+
+        const render::Rectangle panelRect{
+            CODE_DRAWER_X + 12.0f,
+            DRAWER_Y + 6.0f,
+            CODE_DRAWER_WIDTH - 24.0f,
+            std::max(0.0f, trayHeight - 12.0f),
+        };
+        if (panelRect.height > 4.0f) {
+            drawRectangle(
+                {
+                    panelRect.x - 2.0f,
+                    panelRect.y - 2.0f,
+                    panelRect.width + 4.0f,
+                    panelRect.height + 4.0f,
+                },
+                drawers.codeBorder);
+            drawRectangle(panelRect, drawers.codeBackground);
+
+            enableCanvasScissor(panelRect);
+
+            // Header strip with live pointer watch and UP / DN / CLEAR controls
+            const render::Rectangle headerRect{
+                panelRect.x,
+                panelRect.y,
+                panelRect.width,
+                CODE_DRAWER_HEADER_HEIGHT,
+            };
+            drawRectangle(headerRect, drawers.codeHeader);
+            drawRectangle(
+                {panelRect.x, panelRect.y + CODE_DRAWER_HEADER_HEIGHT - 2.0f, panelRect.width, 2.0f},
+                drawers.codeBorder);
+
+            const std::string watch = formatPointerWatch();
+            m_RobotoMonoPointerTextRenderer->draw(
+                watch,
+                panelRect.x + 18.0f,
+                panelRect.y + 26.0f,
+                drawers.codeText.red,
+                drawers.codeText.green,
+                drawers.codeText.blue,
+                drawers.codeText.alpha);
+
+            const glm::vec2 mouse = Input::getMousePosition();
+            const bool canHoverControls =
+                m_CodeDrawerOpen && m_CodeDrawerOpenAmount > 0.85f && Input::isMouseInsideCanvas();
+            const auto drawHeaderButton = [this, &drawers, &mouse, canHoverControls](
+                                              const render::Rectangle& rect,
+                                              std::string_view label,
+                                              bool enabled) {
+                const bool hovered =
+                    enabled && canHoverControls && isPointInsideRectangle(rect, mouse.x, mouse.y);
+                drawRectangle(
+                    rect,
+                    hovered ? m_Theme->workbench.toolbox.selected : drawers.codeBorder);
+                const Color& labelColor =
+                    hovered ? drawers.codeBackground
+                            : (enabled ? drawers.codeText : drawers.codeMuted);
+                const float textWidth = m_RobotoMonoPointerTextRenderer->measureWidth(label);
+                m_RobotoMonoPointerTextRenderer->draw(
+                    label,
+                    rect.x + (rect.width - textWidth) / 2.0f,
+                    rect.y + 20.0f,
+                    labelColor.red,
+                    labelColor.green,
+                    labelColor.blue,
+                    labelColor.alpha);
+            };
+            const std::size_t maxScroll = m_CodeLog.maxScrollOffset(CODE_DRAWER_VISIBLE_LINES);
+            drawHeaderButton(CODE_DRAWER_SCROLL_UP_BUTTON, "UP", m_CodeLog.scrollOffset() > 0);
+            drawHeaderButton(
+                CODE_DRAWER_SCROLL_DOWN_BUTTON,
+                "DN",
+                m_CodeLog.scrollOffset() < maxScroll);
+            drawHeaderButton(CODE_DRAWER_CLEAR_BUTTON, "CLEAR", !m_CodeLog.empty());
+
+            // Code lines viewport
+            const float codeTopY = panelRect.y + CODE_DRAWER_HEADER_HEIGHT + 8.0f;
+            if (m_CodeLog.empty()) {
+                m_RobotoMonoPointerTextRenderer->draw(
+                    "// Perform workbench actions (clamp, ADVANCE, Tape, Scissors, Delete) to record live C++",
+                    panelRect.x + 20.0f,
+                    codeTopY + 22.0f,
+                    drawers.codeMuted.red,
+                    drawers.codeMuted.green,
+                    drawers.codeMuted.blue,
+                    drawers.codeMuted.alpha);
+            } else {
+                const auto& entries = m_CodeLog.entries();
+                const std::size_t startIndex = m_CodeLog.scrollOffset();
+                const std::size_t endIndex =
+                    std::min(entries.size(), startIndex + CODE_DRAWER_VISIBLE_LINES);
+
+                for (std::size_t index = startIndex; index < endIndex; ++index) {
+                    const std::size_t row = index - startIndex;
+                    const float rowTop = codeTopY + static_cast<float>(row) * CODE_DRAWER_LINE_HEIGHT;
+                    const CodeEntry& entry = entries.at(index);
+                    const bool isLatest = (index + 1 == entries.size());
+
+                    if (isLatest) {
+                        const Color& highlightColor =
+                            entry.kind == CodeEntryKind::Error
+                                ? drawers.codeErrorLine
+                                : drawers.codeActiveLine;
+                        drawRectangle(
+                            {panelRect.x + 6.0f, rowTop, panelRect.width - 12.0f, CODE_DRAWER_LINE_HEIGHT - 2.0f},
+                            highlightColor);
+                    }
+
+                    std::ostringstream lineNumberStream;
+                    if (index + 1 < 10) {
+                        lineNumberStream << '0';
+                    }
+                    lineNumberStream << (index + 1);
+                    const std::string lineNumber = lineNumberStream.str();
+                    const float baselineY = rowTop + 21.0f;
+
+                    m_RobotoMonoPointerTextRenderer->draw(
+                        lineNumber,
+                        panelRect.x + 18.0f,
+                        baselineY,
+                        drawers.codeMuted.red,
+                        drawers.codeMuted.green,
+                        drawers.codeMuted.blue,
+                        drawers.codeMuted.alpha);
+
+                    const Color& lineColor =
+                        entry.kind == CodeEntryKind::Error
+                            ? drawers.codeErrorText
+                            : (entry.kind == CodeEntryKind::Comment ? drawers.codeMuted
+                                                                    : drawers.codeText);
+                    m_RobotoMonoPointerTextRenderer->draw(
+                        entry.text,
+                        panelRect.x + 66.0f,
+                        baselineY,
+                        lineColor.red,
+                        lineColor.green,
+                        lineColor.blue,
+                        lineColor.alpha);
+                }
+            }
+
+            glDisable(GL_SCISSOR_TEST);
+        }
+    }
+
+    // Drawer front face & handle (slides downward as the drawer opens)
+    const bool faceHovered = isCodeDrawerFaceHovered();
+    drawRectangle(face, drawers.face);
+    const render::Rectangle handle{
+        face.x + (face.width / 2.0f) - 70.0f,
+        face.y + 20.0f,
+        140.0f,
+        10.0f,
+    };
+    if (faceHovered) {
+        drawRectangle(
+            {handle.x - 5.0f, handle.y - 5.0f, handle.width + 10.0f, handle.height + 10.0f},
+            m_Theme->workbench.toolbox.selected);
+    }
+    drawRectangle(
+        handle,
+        faceHovered ? m_Theme->workbench.toolbox.selected : drawers.handle);
+
+    const std::string drawerLabel =
+        m_CodeDrawerOpen ? "CODE DRAWER  [CLICK TO CLOSE]" : "CODE DRAWER  [CLICK TO OPEN]";
+    m_RobotoMonoPointerTextRenderer->draw(
+        drawerLabel,
+        face.x + 36.0f,
+        face.y + 34.0f,
+        drawers.label.red,
+        drawers.label.green,
+        drawers.label.blue,
+        drawers.label.alpha);
+
+    if (!m_CodeLog.empty()) {
+        const std::string countLabel =
+            std::to_string(m_CodeLog.size()) + (m_CodeLog.size() == 1 ? " line" : " lines");
+        const float countWidth = m_RobotoMonoPointerTextRenderer->measureWidth(countLabel);
+        m_RobotoMonoPointerTextRenderer->draw(
+            countLabel,
+            face.x + face.width - countWidth - 36.0f,
+            face.y + 34.0f,
+            drawers.label.red,
+            drawers.label.green,
+            drawers.label.blue,
+            drawers.label.alpha);
+    }
 }
 
 void Application::drawHeldTool() const {
@@ -1030,17 +1391,30 @@ void Application::drawTapePreview() const {
 }
 
 void Application::triggerAdvance(
+    const char* clampName,
     std::optional<NodeReference>& attachedNode,
     AdvanceFeedback& feedback,
     float& feedbackRemaining) {
     feedback = AdvanceFeedback::Error;
-    if (attachedNode) {
+    if (!attachedNode) {
+        recordCode(
+            std::string("// [ERROR] ") + clampName + " is nullptr; cannot read " + clampName +
+                "->next",
+            CodeEntryKind::Error);
+    } else {
         const std::optional<model::NodeId> nextNodeId =
             attachedNode->example->list.node(attachedNode->id).next;
         if (nextNodeId) {
+            const std::string& nextValue = attachedNode->example->list.node(*nextNodeId).value;
             attachedNode = {.example = attachedNode->example, .id = *nextNodeId};
             feedback = AdvanceFeedback::Activated;
+            recordCode(
+                std::string(clampName) + " = " + clampName + "->next; // -> \"" + nextValue + "\"");
             saveSandbox();
+        } else {
+            recordCode(
+                std::string("// [STOP] ") + clampName + "->next is nullptr",
+                CodeEntryKind::Error);
         }
     }
     feedbackRemaining = ADVANCE_FEEDBACK_DURATION;
@@ -1501,6 +1875,110 @@ void Application::drawRectangle(const render::Rectangle& rectangle, const Color&
     glBindVertexArray(0);
 }
 
+void Application::enableCanvasScissor(const render::Rectangle& rectangle) const {
+    const ViewportRect& viewport = m_Window->getViewport();
+    const float scaleX = static_cast<float>(viewport.width) / Window::TARGET_WIDTH;
+    const float scaleY = static_cast<float>(viewport.height) / Window::TARGET_HEIGHT;
+    const int scissorX = viewport.x + static_cast<int>(std::floor(rectangle.x * scaleX));
+    const int scissorY = viewport.y + static_cast<int>(std::floor(
+                                          (Window::TARGET_HEIGHT - (rectangle.y + rectangle.height)) *
+                                          scaleY));
+    const int scissorWidth = std::max(0, static_cast<int>(std::ceil(rectangle.width * scaleX)));
+    const int scissorHeight = std::max(0, static_cast<int>(std::ceil(rectangle.height * scaleY)));
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(scissorX, scissorY, scissorWidth, scissorHeight);
+}
+
+void Application::recordCode(std::string line, CodeEntryKind kind) {
+    m_CodeLog.push(std::move(line), kind, CODE_DRAWER_VISIBLE_LINES);
+}
+
+std::string Application::pointerExpressionForNode(
+    const NodeReference& node,
+    bool allowCurr,
+    bool allowTemp) const {
+    if (allowCurr && m_CurrNode && m_CurrNode->example == node.example &&
+        m_CurrNode->id == node.id) {
+        return "curr";
+    }
+    if (allowTemp && m_TempNode && m_TempNode->example == node.example &&
+        m_TempNode->id == node.id) {
+        return "temp";
+    }
+    if (node.example->list.head() == node.id) {
+        return "head";
+    }
+    if (allowCurr && m_CurrNode && m_CurrNode->example == node.example &&
+        m_CurrNode->example->list.node(m_CurrNode->id).next == node.id) {
+        return "curr->next";
+    }
+    if (allowTemp && m_TempNode && m_TempNode->example == node.example &&
+        m_TempNode->example->list.node(m_TempNode->id).next == node.id) {
+        return "temp->next";
+    }
+    if (const std::optional<model::NodeId> headId = node.example->list.head();
+        headId && node.example->list.node(*headId).next == node.id) {
+        return "head->next";
+    }
+    return "node_" + std::to_string(node.id.value);
+}
+
+std::string Application::formatPointerWatch() const {
+    const auto describeOptId = [this](std::optional<model::NodeId> id) -> std::string {
+        if (!id || !m_CorrectExample.list.contains(*id)) {
+            return "nullptr";
+        }
+        return "\"" + m_CorrectExample.list.node(*id).value + "\"";
+    };
+    const auto describeRef = [&describeOptId](const std::optional<NodeReference>& ref) {
+        return describeOptId(ref ? std::optional<model::NodeId>{ref->id} : std::nullopt);
+    };
+
+    return "head -> " + describeOptId(m_CorrectExample.list.head()) +
+           "   |   curr -> " + describeRef(m_CurrNode) +
+           "   |   temp -> " + describeRef(m_TempNode);
+}
+
+render::Rectangle Application::codeDrawerFaceRect() const {
+    const float t = std::clamp(m_CodeDrawerOpenAmount, 0.0f, 1.0f);
+    const float eased = t * t * (3.0f - 2.0f * t);
+    return {
+        CODE_DRAWER_X,
+        DRAWER_Y + (CODE_DRAWER_TRAY_HEIGHT * eased),
+        CODE_DRAWER_WIDTH,
+        DRAWER_HEIGHT,
+    };
+}
+
+render::Rectangle Application::codeDrawerBoundsRect() const {
+    const render::Rectangle face = codeDrawerFaceRect();
+    return {
+        CODE_DRAWER_X - 6.0f,
+        DRAWER_Y - 6.0f,
+        CODE_DRAWER_WIDTH + 12.0f,
+        (face.y - DRAWER_Y) + DRAWER_HEIGHT + 12.0f,
+    };
+}
+
+bool Application::isPointBlockedByOpenCodeDrawer(float x, float y) const {
+    return m_CodeDrawerOpenAmount > 0.05f &&
+           isPointInsideRectangle(codeDrawerBoundsRect(), x, y);
+}
+
+bool Application::isCodeDrawerFaceHovered() const {
+    if (!Input::isMouseInsideCanvas() || m_DragState) {
+        return false;
+    }
+    const glm::vec2 mouse = Input::getMousePosition();
+    if (!isPointInsideRectangle(codeDrawerFaceRect(), mouse.x, mouse.y)) {
+        return false;
+    }
+    if (m_CodeDrawerOpenAmount <= 0.05f && findTopmostCard(mouse.x, mouse.y).has_value()) {
+        return false;
+    }
+    return true;
+}
+
 std::optional<Application::HeldTool> Application::toolAt(float x, float y) const {
     if (isPointInsideRectangle(TAPE_TOOL_SLOT, x, y)) {
         return HeldTool::Tape;
@@ -1774,8 +2252,8 @@ void Application::spawnNodeAtClamp(ClampTarget target) {
         paletteIndex = paletteDistribution(m_RandomEngine);
     }
 
-    const model::NodeId id = m_CorrectExample.list.emplaceNode(
-        std::string(1, static_cast<char>(letterDistribution(m_RandomEngine))));
+    const std::string spawnedValue(1, static_cast<char>(letterDistribution(m_RandomEngine)));
+    const model::NodeId id = m_CorrectExample.list.emplaceNode(spawnedValue);
     m_CorrectExample.nodes.push_back(
         {
             .id = id,
@@ -1786,12 +2264,16 @@ void Application::spawnNodeAtClamp(ClampTarget target) {
     const NodeReference node{.example = &m_CorrectExample, .id = id};
     m_DrawOrder.push_back(node);
     attachedNode = node;
+    const char* clampName = target == ClampTarget::Curr ? "curr" : "temp";
+    recordCode(std::string(clampName) + " = new Node_T{\"" + spawnedValue + "\"};");
     saveSandbox();
 }
 
 void Application::toggleDeck(const NodeReference& lead) {
     if (const std::optional<std::size_t> index = deckIndexForLead(lead)) {
+        const std::string leadExpr = pointerExpressionForNode(lead, true, true);
         expandDeck(*index);
+        recordCode("// [UNCLIP] unfolded deck after " + leadExpr, CodeEntryKind::Comment);
         saveSandbox();
         return;
     }
@@ -1822,8 +2304,14 @@ void Application::toggleDeck(const NodeReference& lead) {
         return;
     }
 
+    const std::size_t foldedCount = deck.members.size();
+    const std::string leadExpr = pointerExpressionForNode(lead, true, true);
     m_Decks.push_back(std::move(deck));
     applyDeckLayout(m_Decks.back());
+    recordCode(
+        "// [CLIP] folded " + std::to_string(foldedCount) +
+            (foldedCount == 1 ? " node after " : " nodes after ") + leadExpr,
+        CodeEntryKind::Comment);
     saveSandbox();
 }
 
@@ -1984,6 +2472,8 @@ void Application::loadSandbox(const std::filesystem::path& path) {
 
 void Application::resetSandbox() {
     loadSandbox(INITIAL_SANDBOX_PATH);
+    m_CodeLog.clear();
+    recordCode("// Sandbox reset to initial list", CodeEntryKind::Comment);
     saveSandbox();
 }
 

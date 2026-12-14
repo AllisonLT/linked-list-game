@@ -155,6 +155,38 @@ Theme Theme::loadFromFile(const std::filesystem::path& path) {
                     .face = colorAt(drawers, "face", "workbench.drawers.face"),
                     .handle = colorAt(drawers, "handle", "workbench.drawers.handle"),
                     .label = colorAt(drawers, "label", "workbench.drawers.label"),
+                    .codeBackground = colorAt(
+                        drawers,
+                        "codeBackground",
+                        "workbench.drawers.codeBackground"),
+                    .codeHeader = colorAt(
+                        drawers,
+                        "codeHeader",
+                        "workbench.drawers.codeHeader"),
+                    .codeBorder = colorAt(
+                        drawers,
+                        "codeBorder",
+                        "workbench.drawers.codeBorder"),
+                    .codeText = colorAt(
+                        drawers,
+                        "codeText",
+                        "workbench.drawers.codeText"),
+                    .codeMuted = colorAt(
+                        drawers,
+                        "codeMuted",
+                        "workbench.drawers.codeMuted"),
+                    .codeActiveLine = colorAt(
+                        drawers,
+                        "codeActiveLine",
+                        "workbench.drawers.codeActiveLine"),
+                    .codeErrorLine = colorAt(
+                        drawers,
+                        "codeErrorLine",
+                        "workbench.drawers.codeErrorLine"),
+                    .codeErrorText = colorAt(
+                        drawers,
+                        "codeErrorText",
+                        "workbench.drawers.codeErrorText"),
                 },
             },
         };

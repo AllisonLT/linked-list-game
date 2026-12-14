@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/CodeLog.hpp"
 #include "core/ShaderProgram.hpp"
 #include "core/SandboxState.hpp"
 #include "core/TextRenderer.hpp"
@@ -72,6 +73,8 @@ private:
         float offsetY;
         float initialX;
         float initialY;
+        bool startedInCurr = false;
+        bool startedInTemp = false;
         std::vector<DraggedNode> downstreamNodes;
     };
 
@@ -111,7 +114,8 @@ private:
         const Color& color) const;
     void drawTemplateScroll() const;
     void drawRubbishBin() const;
-    void drawDrawers() const;
+    void drawHintDrawer() const;
+    void drawCodeDrawer() const;
     void drawClamp(
         float centerX,
         const char* label,
@@ -119,6 +123,7 @@ private:
     void drawHeldTool() const;
     void drawTapePreview() const;
     void triggerAdvance(
+        const char* clampName,
         std::optional<NodeReference>& attachedNode,
         AdvanceFeedback& feedback,
         float& feedbackRemaining);
@@ -146,6 +151,17 @@ private:
         const render::Circle& cutout,
         const Color& color) const;
     void drawRectangle(const render::Rectangle& rectangle, const Color& color) const;
+    void enableCanvasScissor(const render::Rectangle& rectangle) const;
+    void recordCode(std::string line, CodeEntryKind kind = CodeEntryKind::Statement);
+    [[nodiscard]] std::string pointerExpressionForNode(
+        const NodeReference& node,
+        bool allowCurr,
+        bool allowTemp) const;
+    [[nodiscard]] std::string formatPointerWatch() const;
+    [[nodiscard]] render::Rectangle codeDrawerFaceRect() const;
+    [[nodiscard]] render::Rectangle codeDrawerBoundsRect() const;
+    [[nodiscard]] bool isPointBlockedByOpenCodeDrawer(float x, float y) const;
+    [[nodiscard]] bool isCodeDrawerFaceHovered() const;
     void bringToFront(const NodeReference& node);
     void attachDraggedNodeToClamp(
         std::optional<NodeReference>& attachedNode,
@@ -227,6 +243,9 @@ private:
     AdvanceFeedback m_TempAdvanceFeedback = AdvanceFeedback::None;
     float m_CurrAdvanceFeedbackRemaining = 0.0f;
     float m_TempAdvanceFeedbackRemaining = 0.0f;
+    bool m_CodeDrawerOpen = false;
+    float m_CodeDrawerOpenAmount = 0.0f;
+    CodeLog m_CodeLog;
     std::mt19937 m_RandomEngine{std::random_device{}()};
     unsigned int m_RectangleVertexArray = 0;
     unsigned int m_RectangleVertexBuffer = 0;
