@@ -74,17 +74,22 @@ constexpr render::Rectangle RUBBISH_BIN_DROP_AREA{
     RUBBISH_BIN_WIDTH + 24.0f,
     RUBBISH_BIN_HEIGHT + 30.0f,
 };
-constexpr render::Rectangle HINT_DRAWER_HANDLE{
-    1595.0f,
-    DRAWER_Y + 20.0f,
-    90.0f,
-    10.0f,
+constexpr float HINT_DRAWER_X = 1450.0f;
+constexpr float HINT_DRAWER_WIDTH = 380.0f;
+constexpr float HINT_DRAWER_TRAY_HEIGHT = CODE_DRAWER_TRAY_HEIGHT;
+constexpr float HINT_DRAWER_HEADER_HEIGHT = CODE_DRAWER_HEADER_HEIGHT;
+constexpr float HINT_DRAWER_LINE_HEIGHT = CODE_DRAWER_LINE_HEIGHT;
+constexpr render::Rectangle HINT_DRAWER_PREV_BUTTON{
+    HINT_DRAWER_X + HINT_DRAWER_WIDTH - 110.0f,
+    DRAWER_Y + 13.0f,
+    42.0f,
+    26.0f,
 };
-constexpr render::Rectangle HINT_DRAWER_KEY_TARGET{
-    HINT_DRAWER_HANDLE.x - 6.0f,
-    HINT_DRAWER_HANDLE.y - 6.0f,
-    HINT_DRAWER_HANDLE.width + 12.0f,
-    HINT_DRAWER_HANDLE.height + 12.0f,
+constexpr render::Rectangle HINT_DRAWER_NEXT_BUTTON{
+    HINT_DRAWER_X + HINT_DRAWER_WIDTH - 62.0f,
+    DRAWER_Y + 13.0f,
+    42.0f,
+    26.0f,
 };
 const std::filesystem::path INITIAL_SANDBOX_PATH{"assets/sandbox/initial.json"};
 const std::filesystem::path SANDBOX_SAVE_PATH{"saves/sandbox.json"};
@@ -298,13 +303,19 @@ void Application::update(float deltaTime) {
     updateAdvanceFeedback(m_TempAdvanceFeedback, m_TempAdvanceFeedbackRemaining);
 
     constexpr float drawerAnimationSpeed = 6.5f;
-    const float drawerTarget = m_CodeDrawerOpen ? 1.0f : 0.0f;
-    if (m_CodeDrawerOpenAmount < drawerTarget) {
-        m_CodeDrawerOpenAmount =
-            std::min(drawerTarget, m_CodeDrawerOpenAmount + deltaTime * drawerAnimationSpeed);
-    } else if (m_CodeDrawerOpenAmount > drawerTarget) {
-        m_CodeDrawerOpenAmount =
-            std::max(drawerTarget, m_CodeDrawerOpenAmount - deltaTime * drawerAnimationSpeed);
+    const auto updateDrawerAmount = [deltaTime](float& openAmount, bool isOpen) {
+        const float target = isOpen ? 1.0f : 0.0f;
+        if (openAmount < target) {
+            openAmount = std::min(target, openAmount + deltaTime * drawerAnimationSpeed);
+        } else if (openAmount > target) {
+            openAmount = std::max(target, openAmount - deltaTime * drawerAnimationSpeed);
+        }
+    };
+    updateDrawerAmount(m_CodeDrawerOpenAmount, m_CodeDrawerOpen);
+    updateDrawerAmount(m_HintDrawerOpenAmount, m_HintDrawer.open());
+
+    if (m_HintLockedFeedbackRemaining > 0.0f) {
+        m_HintLockedFeedbackRemaining = std::max(0.0f, m_HintLockedFeedbackRemaining - deltaTime);
     }
 
     if (!m_NodeAnimations.empty()) {
@@ -358,8 +369,15 @@ void Application::render() {
     drawHeadIndicator(m_CorrectExample);
     drawClamp(CURR_CLAMP_CENTER_X, "curr", m_CurrNode);
     drawClamp(TEMP_CLAMP_CENTER_X, "temp", m_TempNode);
-    if (m_CodeDrawerOpenAmount > 0.001f) {
-        drawCodeDrawer();
+    const bool anyDrawerOpen =
+        m_CodeDrawerOpenAmount > 0.001f || m_HintDrawerOpenAmount > 0.001f;
+    if (anyDrawerOpen) {
+        if (m_CodeDrawerOpenAmount > 0.001f) {
+            drawCodeDrawer();
+        }
+        if (m_HintDrawerOpenAmount > 0.001f) {
+            drawHintDrawer();
+        }
         if (m_DragState) {
             for (auto downstream = m_DragState->downstreamNodes.rbegin();
                  downstream != m_DragState->downstreamNodes.rend();
@@ -401,6 +419,15 @@ void Application::updateInteraction() {
             m_CodeLog.scrollBy(1, CODE_DRAWER_VISIBLE_LINES);
         }
     }
+    if (m_HintDrawerOpenAmount > 0.5f && Input::isMouseInsideCanvas() &&
+        isPointInsideRectangle(hintDrawerBoundsRect(), mouse.x, mouse.y)) {
+        const float scrollY = Input::getScrollDeltaY();
+        if (scrollY > 0.0f) {
+            m_HintDrawer.previousHint();
+        } else if (scrollY < 0.0f) {
+            m_HintDrawer.nextHint();
+        }
+    }
 
     const bool openDrawerControlsActive = m_CodeDrawerOpen && m_CodeDrawerOpenAmount > 0.85f;
     const bool clickedOpenCodeDrawerFace =
@@ -415,8 +442,19 @@ void Application::updateInteraction() {
     const bool clickedCodeClear =
         leftJustPressed && openDrawerControlsActive &&
         isPointInsideRectangle(CODE_DRAWER_CLEAR_BUTTON, mouse.x, mouse.y);
-    const bool blockedByOpenCodeDrawer =
-        leftJustPressed && isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y);
+    const bool openHintDrawerControlsActive =
+        m_HintDrawer.open() && m_HintDrawerOpenAmount > 0.85f;
+    const bool clickedOpenHintDrawerFace =
+        leftJustPressed && m_HintDrawerOpenAmount > 0.05f &&
+        isPointInsideRectangle(hintDrawerFaceRect(), mouse.x, mouse.y);
+    const bool clickedHintPrev =
+        leftJustPressed && openHintDrawerControlsActive &&
+        isPointInsideRectangle(HINT_DRAWER_PREV_BUTTON, mouse.x, mouse.y);
+    const bool clickedHintNext =
+        leftJustPressed && openHintDrawerControlsActive &&
+        isPointInsideRectangle(HINT_DRAWER_NEXT_BUTTON, mouse.x, mouse.y);
+    const bool blockedByOpenDrawer =
+        leftJustPressed && isPointBlockedByOpenDrawer(mouse.x, mouse.y);
 
     const std::optional<HeldTool> clickedTool =
         leftJustPressed
@@ -437,11 +475,26 @@ void Application::updateInteraction() {
     const bool clickedClosedCodeDrawerFace =
         leftJustPressed && m_CodeDrawerOpenAmount <= 0.05f &&
         isPointInsideRectangle(codeDrawerFaceRect(), mouse.x, mouse.y);
+    const bool clickedClosedHintDrawerFace =
+        leftJustPressed && m_HintDrawerOpenAmount <= 0.05f &&
+        isPointInsideRectangle(hintDrawerFaceRect(), mouse.x, mouse.y);
     const bool nodeHasInputPriority =
         leftJustPressed &&
         m_HeldTool == HeldTool::None &&
-        !isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y) &&
+        !isPointBlockedByOpenDrawer(mouse.x, mouse.y) &&
         findTopmostCard(mouse.x, mouse.y).has_value();
+
+    const auto handleHintDrawerFaceClick = [this]() {
+        if (m_HeldTool == HeldTool::Key) {
+            m_HintDrawer.interactWithKey();
+            m_HintLockedFeedbackRemaining = 0.0f;
+            m_HeldTool = HeldTool::None;
+        } else if (m_HintDrawer.interactWithoutKey() == HintDrawerAction::LockedBlocked) {
+            m_HintLockedFeedbackRemaining = ADVANCE_FEEDBACK_DURATION;
+        }
+        m_DragState.reset();
+        m_TapeDrag.reset();
+    };
 
     if (clickedOpenCodeDrawerFace) {
         m_CodeDrawerOpen = !m_CodeDrawerOpen;
@@ -453,12 +506,20 @@ void Application::updateInteraction() {
         m_CodeLog.scrollBy(1, CODE_DRAWER_VISIBLE_LINES);
     } else if (clickedCodeClear) {
         m_CodeLog.clear();
-    } else if (blockedByOpenCodeDrawer) {
+    } else if (clickedOpenHintDrawerFace) {
+        handleHintDrawerFaceClick();
+    } else if (clickedHintPrev) {
+        m_HintDrawer.previousHint();
+    } else if (clickedHintNext) {
+        m_HintDrawer.nextHint();
+    } else if (blockedByOpenDrawer) {
         m_TapeDrag.reset();
     } else if (clickedClosedCodeDrawerFace && !nodeHasInputPriority) {
         m_CodeDrawerOpen = true;
         m_DragState.reset();
         m_TapeDrag.reset();
+    } else if (clickedClosedHintDrawerFace && !nodeHasInputPriority) {
+        handleHintDrawerFaceClick();
     } else if (clickedTool && !nodeHasInputPriority) {
         m_HeldTool = m_HeldTool == *clickedTool ? HeldTool::None : *clickedTool;
         m_DragState.reset();
@@ -686,7 +747,7 @@ void Application::updateHoveredNode() {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
-    if (isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y)) {
+    if (isPointBlockedByOpenDrawer(mouse.x, mouse.y)) {
         m_HoveredNode.reset();
         return;
     }
@@ -700,7 +761,7 @@ void Application::updateHoveredScissorsTarget() {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
-    if (isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y)) {
+    if (isPointBlockedByOpenDrawer(mouse.x, mouse.y)) {
         m_HoveredScissorsTarget.reset();
         return;
     }
@@ -714,7 +775,7 @@ void Application::updateHoveredTapeTarget() {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
-    if (isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y)) {
+    if (isPointBlockedByOpenDrawer(mouse.x, mouse.y)) {
         m_HoveredTapeTarget.reset();
         return;
     }
@@ -728,7 +789,7 @@ void Application::updateHoveredTapeSource() {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
-    if (isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y)) {
+    if (isPointBlockedByOpenDrawer(mouse.x, mouse.y)) {
         m_HoveredTapeSource.reset();
         return;
     }
@@ -800,7 +861,9 @@ void Application::drawWorkbench() const {
     drawTemplateScroll();
     drawToolbox();
     drawRubbishBin();
-    drawHintDrawer();
+    if (m_HintDrawerOpenAmount <= 0.001f) {
+        drawHintDrawer();
+    }
     if (m_CodeDrawerOpenAmount <= 0.001f) {
         drawCodeDrawer();
     }
@@ -1156,35 +1219,218 @@ void Application::drawRubbishBin() const {
 }
 
 void Application::drawHintDrawer() const {
-    constexpr render::Rectangle hintDrawer{1450.0f, DRAWER_Y, 380.0f, DRAWER_HEIGHT};
+    const Theme::Workbench::Drawers& drawers = m_Theme->workbench.drawers;
+    const Theme::Workbench::Toolbox& toolbox = m_Theme->workbench.toolbox;
+    const render::Rectangle face = hintDrawerFaceRect();
+    const float trayHeight = face.y - DRAWER_Y;
 
+    // Outer wooden drawer frame covering both the pulled-out tray and front face
     drawRectangle(
         {
-            hintDrawer.x - 6.0f,
-            hintDrawer.y - 6.0f,
-            hintDrawer.width + 12.0f,
-            hintDrawer.height + 12.0f,
+            HINT_DRAWER_X - 6.0f,
+            DRAWER_Y - 6.0f,
+            HINT_DRAWER_WIDTH + 12.0f,
+            trayHeight + DRAWER_HEIGHT + 12.0f,
         },
-        m_Theme->workbench.drawers.frame);
-    drawRectangle(hintDrawer, m_Theme->workbench.drawers.face);
-    if (isKeyTargetHovered()) {
+        drawers.frame);
+
+    if (trayHeight > 2.0f) {
+        // Wooden tray interior behind the hint panel (matching the Code Drawer interior)
         drawRectangle(
-            HINT_DRAWER_KEY_TARGET,
-            m_Theme->workbench.toolbox.selected);
+            {HINT_DRAWER_X, DRAWER_Y, HINT_DRAWER_WIDTH, trayHeight},
+            drawers.face);
+
+        const render::Rectangle panelRect{
+            HINT_DRAWER_X + 12.0f,
+            DRAWER_Y + 6.0f,
+            HINT_DRAWER_WIDTH - 24.0f,
+            std::max(0.0f, trayHeight - 12.0f),
+        };
+        if (panelRect.height > 4.0f) {
+            drawRectangle(
+                {
+                    panelRect.x - 2.0f,
+                    panelRect.y - 2.0f,
+                    panelRect.width + 4.0f,
+                    panelRect.height + 4.0f,
+                },
+                drawers.codeBorder);
+            drawRectangle(panelRect, drawers.codeBackground);
+
+            enableCanvasScissor(panelRect);
+
+            // Header strip with hint page indicator and < / > navigation buttons
+            const render::Rectangle headerRect{
+                panelRect.x,
+                panelRect.y,
+                panelRect.width,
+                HINT_DRAWER_HEADER_HEIGHT,
+            };
+            drawRectangle(headerRect, drawers.codeHeader);
+            drawRectangle(
+                {
+                    panelRect.x,
+                    panelRect.y + HINT_DRAWER_HEADER_HEIGHT - 2.0f,
+                    panelRect.width,
+                    2.0f,
+                },
+                drawers.codeBorder);
+
+            const std::string headerLabel =
+                "HINT " + std::to_string(m_HintDrawer.currentIndex() + 1) + " / " +
+                std::to_string(m_HintDrawer.hintCount());
+            m_RobotoMonoPointerTextRenderer->draw(
+                headerLabel,
+                panelRect.x + 14.0f,
+                panelRect.y + 26.0f,
+                drawers.codeText.red,
+                drawers.codeText.green,
+                drawers.codeText.blue,
+                drawers.codeText.alpha);
+
+            const glm::vec2 mouse = Input::getMousePosition();
+            const bool canHoverControls =
+                m_HintDrawer.open() && m_HintDrawerOpenAmount > 0.85f &&
+                Input::isMouseInsideCanvas();
+            const auto drawHeaderButton = [this, &drawers, &toolbox, &mouse, canHoverControls](
+                                              const render::Rectangle& rect,
+                                              std::string_view label,
+                                              bool enabled) {
+                const bool hovered =
+                    enabled && canHoverControls && isPointInsideRectangle(rect, mouse.x, mouse.y);
+                drawRectangle(rect, hovered ? toolbox.selected : drawers.codeBorder);
+                const Color& labelColor =
+                    hovered ? drawers.codeBackground
+                            : (enabled ? drawers.codeText : drawers.codeMuted);
+                const float textWidth = m_RobotoMonoPointerTextRenderer->measureWidth(label);
+                m_RobotoMonoPointerTextRenderer->draw(
+                    label,
+                    rect.x + (rect.width - textWidth) / 2.0f,
+                    rect.y + 20.0f,
+                    labelColor.red,
+                    labelColor.green,
+                    labelColor.blue,
+                    labelColor.alpha);
+            };
+            drawHeaderButton(HINT_DRAWER_PREV_BUTTON, "<", m_HintDrawer.hasPrevious());
+            drawHeaderButton(HINT_DRAWER_NEXT_BUTTON, ">", m_HintDrawer.hasNext());
+
+            // Highlighted hint title banner and placeholder hint body lines
+            const HintEntry& hint = m_HintDrawer.currentHint();
+            const float contentTopY = panelRect.y + HINT_DRAWER_HEADER_HEIGHT + 8.0f;
+            drawRectangle(
+                {
+                    panelRect.x + 6.0f,
+                    contentTopY,
+                    panelRect.width - 12.0f,
+                    HINT_DRAWER_LINE_HEIGHT - 2.0f,
+                },
+                drawers.codeActiveLine);
+            m_RobotoMonoPointerTextRenderer->draw(
+                hint.title,
+                panelRect.x + 16.0f,
+                contentTopY + 21.0f,
+                drawers.codeText.red,
+                drawers.codeText.green,
+                drawers.codeText.blue,
+                drawers.codeText.alpha);
+
+            const float bodyTopY = contentTopY + HINT_DRAWER_LINE_HEIGHT + 6.0f;
+            for (std::size_t lineIndex = 0; lineIndex < hint.lines.size(); ++lineIndex) {
+                const float baselineY =
+                    bodyTopY + static_cast<float>(lineIndex) * HINT_DRAWER_LINE_HEIGHT + 21.0f;
+                const Color& lineColor = lineIndex == 0 ? drawers.codeMuted : drawers.codeText;
+                m_RobotoMonoPointerTextRenderer->draw(
+                    hint.lines.at(lineIndex),
+                    panelRect.x + 16.0f,
+                    baselineY,
+                    lineColor.red,
+                    lineColor.green,
+                    lineColor.blue,
+                    lineColor.alpha);
+            }
+
+            drawRectangle(
+                {
+                    panelRect.x + 14.0f,
+                    panelRect.y + panelRect.height - 34.0f,
+                    panelRect.width - 28.0f,
+                    1.0f,
+                },
+                drawers.codeBorder);
+            m_RobotoMonoPointerTextRenderer->draw(
+                "// placeholder hint",
+                panelRect.x + 16.0f,
+                panelRect.y + panelRect.height - 11.0f,
+                drawers.codeMuted.red,
+                drawers.codeMuted.green,
+                drawers.codeMuted.blue,
+                drawers.codeMuted.alpha);
+
+            glDisable(GL_SCISSOR_TEST);
+        }
+    }
+
+    // Drawer front face & handle (slides downward as the drawer opens)
+    const bool keyHovered = isKeyTargetHovered();
+    const bool faceHovered = isHintDrawerFaceHovered();
+    const bool lockedFeedbackActive = m_HintLockedFeedbackRemaining > 0.0f;
+    const bool highlightHandle = keyHovered || (m_HintDrawer.unlocked() && faceHovered);
+
+    drawRectangle(face, drawers.face);
+    const render::Rectangle handle{
+        face.x + (face.width / 2.0f) - 45.0f,
+        face.y + 20.0f,
+        90.0f,
+        10.0f,
+    };
+    if (lockedFeedbackActive) {
+        drawRectangle(
+            {handle.x - 6.0f, handle.y - 6.0f, handle.width + 12.0f, handle.height + 12.0f},
+            toolbox.errorGlow);
+    } else if (highlightHandle) {
+        drawRectangle(
+            {handle.x - 6.0f, handle.y - 6.0f, handle.width + 12.0f, handle.height + 12.0f},
+            toolbox.selected);
     }
     drawRectangle(
-        HINT_DRAWER_HANDLE,
-        isKeyTargetHovered()
-            ? m_Theme->workbench.toolbox.selected
-            : m_Theme->workbench.drawers.handle);
+        handle,
+        lockedFeedbackActive
+            ? toolbox.error
+            : (highlightHandle ? toolbox.selected : drawers.handle));
+    if (!m_HintDrawer.unlocked()) {
+        const float keyholeCenterX = handle.x + (handle.width / 2.0f);
+        drawCircle(keyholeCenterX, handle.y + 4.0f, 3.5f, drawers.frame);
+        drawRectangle(
+            {keyholeCenterX - 1.5f, handle.y + 4.0f, 3.0f, 6.0f},
+            drawers.frame);
+    }
+
     m_RobotoMonoPointerTextRenderer->draw(
-        "[LOCKED] HINTS",
-        hintDrawer.x + 38.0f,
-        hintDrawer.y + 37.0f,
-        m_Theme->workbench.drawers.label.red,
-        m_Theme->workbench.drawers.label.green,
-        m_Theme->workbench.drawers.label.blue,
-        m_Theme->workbench.drawers.label.alpha);
+        "HINTS",
+        face.x + 22.0f,
+        face.y + 34.0f,
+        drawers.label.red,
+        drawers.label.green,
+        drawers.label.blue,
+        drawers.label.alpha);
+
+    const std::string_view statusLabel =
+        keyHovered
+            ? (m_HintDrawer.unlocked() ? "[LOCK]" : "[UNLOCK]")
+            : (!m_HintDrawer.unlocked()
+                   ? "[LOCKED]"
+                   : (m_HintDrawer.open() ? "[CLOSE]" : "[OPEN]"));
+    const Color& statusColor = lockedFeedbackActive ? toolbox.error : drawers.label;
+    const float statusWidth = m_RobotoMonoPointerTextRenderer->measureWidth(statusLabel);
+    m_RobotoMonoPointerTextRenderer->draw(
+        statusLabel,
+        face.x + face.width - statusWidth - 20.0f,
+        face.y + 34.0f,
+        statusColor.red,
+        statusColor.green,
+        statusColor.blue,
+        statusColor.alpha);
 }
 
 void Application::drawCodeDrawer() const {
@@ -2225,6 +2471,51 @@ bool Application::isCodeDrawerFaceHovered() const {
     return true;
 }
 
+render::Rectangle Application::hintDrawerFaceRect() const {
+    const float t = std::clamp(m_HintDrawerOpenAmount, 0.0f, 1.0f);
+    const float eased = t * t * (3.0f - 2.0f * t);
+    return {
+        HINT_DRAWER_X,
+        DRAWER_Y + (HINT_DRAWER_TRAY_HEIGHT * eased),
+        HINT_DRAWER_WIDTH,
+        DRAWER_HEIGHT,
+    };
+}
+
+render::Rectangle Application::hintDrawerBoundsRect() const {
+    const render::Rectangle face = hintDrawerFaceRect();
+    return {
+        HINT_DRAWER_X - 6.0f,
+        DRAWER_Y - 6.0f,
+        HINT_DRAWER_WIDTH + 12.0f,
+        (face.y - DRAWER_Y) + DRAWER_HEIGHT + 12.0f,
+    };
+}
+
+bool Application::isPointBlockedByOpenHintDrawer(float x, float y) const {
+    return m_HintDrawerOpenAmount > 0.05f &&
+           isPointInsideRectangle(hintDrawerBoundsRect(), x, y);
+}
+
+bool Application::isPointBlockedByOpenDrawer(float x, float y) const {
+    return isPointBlockedByOpenCodeDrawer(x, y) || isPointBlockedByOpenHintDrawer(x, y);
+}
+
+bool Application::isHintDrawerFaceHovered() const {
+    if (!Input::isMouseInsideCanvas() || m_DragState) {
+        return false;
+    }
+    const glm::vec2 mouse = Input::getMousePosition();
+    if (!isPointInsideRectangle(hintDrawerFaceRect(), mouse.x, mouse.y)) {
+        return false;
+    }
+    if (m_HintDrawerOpenAmount <= 0.05f && m_HeldTool == HeldTool::None &&
+        findTopmostCard(mouse.x, mouse.y).has_value()) {
+        return false;
+    }
+    return true;
+}
+
 std::optional<Application::HeldTool> Application::toolAt(float x, float y) const {
     if (isPointInsideRectangle(TAPE_TOOL_SLOT, x, y)) {
         return HeldTool::Tape;
@@ -2275,7 +2566,7 @@ bool Application::isInitButtonHovered() const {
 }
 
 bool Application::isRubbishBinDropTarget() const {
-    if (!m_DragState || m_HeldTool != HeldTool::None) {
+    if (!m_DragState || m_HeldTool != HeldTool::None || m_HintDrawerOpenAmount > 0.05f) {
         return false;
     }
 
@@ -2293,7 +2584,7 @@ bool Application::isKeyTargetHovered() const {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
-    return isPointInsideRectangle(HINT_DRAWER_KEY_TARGET, mouse.x, mouse.y);
+    return isPointInsideRectangle(hintDrawerFaceRect(), mouse.x, mouse.y);
 }
 
 std::optional<Application::NodeReference> Application::findScissorsTarget(float x, float y) const {
@@ -2772,6 +3063,8 @@ void Application::loadSandbox(const std::filesystem::path& path) {
 void Application::resetSandbox() {
     loadSandbox(INITIAL_SANDBOX_PATH);
     m_CodeLog.clear();
+    m_HintDrawer.reset();
+    m_HintLockedFeedbackRemaining = 0.0f;
     recordCode("// Sandbox reset to initial list", CodeEntryKind::Comment);
     saveSandbox();
 }

@@ -19,6 +19,7 @@
 #pragma once
 
 #include "core/CodeLog.hpp"
+#include "core/HintDrawerState.hpp"
 #include "core/ShaderProgram.hpp"
 #include "core/SandboxState.hpp"
 #include "core/TextRenderer.hpp"
@@ -202,6 +203,11 @@ private:
     [[nodiscard]] render::Rectangle codeDrawerBoundsRect() const;
     [[nodiscard]] bool isPointBlockedByOpenCodeDrawer(float x, float y) const;
     [[nodiscard]] bool isCodeDrawerFaceHovered() const;
+    [[nodiscard]] render::Rectangle hintDrawerFaceRect() const;
+    [[nodiscard]] render::Rectangle hintDrawerBoundsRect() const;
+    [[nodiscard]] bool isPointBlockedByOpenHintDrawer(float x, float y) const;
+    [[nodiscard]] bool isPointBlockedByOpenDrawer(float x, float y) const;
+    [[nodiscard]] bool isHintDrawerFaceHovered() const;
     void bringToFront(const NodeReference& node);
     void attachDraggedNodeToClamp(
         std::optional<NodeReference>& attachedNode,
@@ -288,6 +294,9 @@ private:
     bool m_CodeDrawerOpen = false;
     float m_CodeDrawerOpenAmount = 0.0f;
     CodeLog m_CodeLog;
+    HintDrawerState m_HintDrawer;
+    float m_HintDrawerOpenAmount = 0.0f;
+    float m_HintLockedFeedbackRemaining = 0.0f;
     std::mt19937 m_RandomEngine{std::random_device{}()};
     unsigned int m_RectangleVertexArray = 0;
     unsigned int m_RectangleVertexBuffer = 0;
