@@ -1371,40 +1371,54 @@ void Application::drawHintDrawer() const {
         }
     }
 
-    // Drawer front face & handle (slides downward as the drawer opens)
+    // Drawer front face, handle & permanent keyhole (slides downward as the drawer opens)
     const bool keyHovered = isKeyTargetHovered();
     const bool faceHovered = isHintDrawerFaceHovered();
     const bool lockedFeedbackActive = m_HintLockedFeedbackRemaining > 0.0f;
-    const bool highlightHandle = keyHovered || (m_HintDrawer.unlocked() && faceHovered);
+    const bool highlightHandle = keyHovered || (m_HintDrawer.open() && faceHovered);
 
     drawRectangle(face, drawers.face);
+    const float centerX = face.x + (face.width / 2.0f);
     const render::Rectangle handle{
-        face.x + (face.width / 2.0f) - 45.0f,
+        centerX - 45.0f,
         face.y + 20.0f,
         90.0f,
         10.0f,
+    };
+    const render::Rectangle lockPlate{
+        centerX - 13.0f,
+        face.y + 10.0f,
+        26.0f,
+        30.0f,
     };
     if (lockedFeedbackActive) {
         drawRectangle(
             {handle.x - 6.0f, handle.y - 6.0f, handle.width + 12.0f, handle.height + 12.0f},
             toolbox.errorGlow);
+        drawRectangle(
+            {lockPlate.x - 5.0f, lockPlate.y - 5.0f, lockPlate.width + 10.0f, lockPlate.height + 10.0f},
+            toolbox.errorGlow);
     } else if (highlightHandle) {
         drawRectangle(
             {handle.x - 6.0f, handle.y - 6.0f, handle.width + 12.0f, handle.height + 12.0f},
             toolbox.selected);
+        drawRectangle(
+            {lockPlate.x - 5.0f, lockPlate.y - 5.0f, lockPlate.width + 10.0f, lockPlate.height + 10.0f},
+            toolbox.selected);
     }
-    drawRectangle(
-        handle,
+    const Color& hardwareColor =
         lockedFeedbackActive
             ? toolbox.error
-            : (highlightHandle ? toolbox.selected : drawers.handle));
-    if (!m_HintDrawer.unlocked()) {
-        const float keyholeCenterX = handle.x + (handle.width / 2.0f);
-        drawCircle(keyholeCenterX, handle.y + 4.0f, 3.5f, drawers.frame);
-        drawRectangle(
-            {keyholeCenterX - 1.5f, handle.y + 4.0f, 3.0f, 6.0f},
-            drawers.frame);
-    }
+            : (highlightHandle ? toolbox.selected : drawers.handle);
+    drawRectangle(handle, hardwareColor);
+    drawRectangle(
+        {lockPlate.x - 2.0f, lockPlate.y - 2.0f, lockPlate.width + 4.0f, lockPlate.height + 4.0f},
+        drawers.frame);
+    drawRectangle(lockPlate, hardwareColor);
+    drawCircle(centerX, face.y + 20.5f, 5.0f, drawers.frame);
+    drawRectangle(
+        {centerX - 2.5f, face.y + 22.0f, 5.0f, 11.5f},
+        drawers.frame);
 
     m_RobotoMonoPointerTextRenderer->draw(
         "HINTS",
@@ -1416,11 +1430,9 @@ void Application::drawHintDrawer() const {
         drawers.label.alpha);
 
     const std::string_view statusLabel =
-        keyHovered
-            ? (m_HintDrawer.unlocked() ? "[LOCK]" : "[UNLOCK]")
-            : (!m_HintDrawer.unlocked()
-                   ? "[LOCKED]"
-                   : (m_HintDrawer.open() ? "[CLOSE]" : "[OPEN]"));
+        m_HintDrawer.open()
+            ? "[CLOSE]"
+            : (keyHovered ? "[UNLOCK]" : "[LOCKED]");
     const Color& statusColor = lockedFeedbackActive ? toolbox.error : drawers.label;
     const float statusWidth = m_RobotoMonoPointerTextRenderer->measureWidth(statusLabel);
     m_RobotoMonoPointerTextRenderer->draw(

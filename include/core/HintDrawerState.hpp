@@ -32,8 +32,6 @@ struct HintEntry {
 };
 
 enum class HintDrawerAction {
-    UnlockedAndOpened,
-    LockedAndClosed,
     Opened,
     Closed,
     LockedBlocked,
@@ -80,22 +78,16 @@ public:
     }
 
     HintDrawerAction interactWithKey() noexcept {
-        if (!m_Unlocked) {
-            m_Unlocked = true;
-            m_Open = true;
-            return HintDrawerAction::UnlockedAndOpened;
-        }
-        m_Unlocked = false;
-        m_Open = false;
-        return HintDrawerAction::LockedAndClosed;
+        m_Open = !m_Open;
+        return m_Open ? HintDrawerAction::Opened : HintDrawerAction::Closed;
     }
 
     HintDrawerAction interactWithoutKey() noexcept {
-        if (!m_Unlocked) {
+        if (!m_Open) {
             return HintDrawerAction::LockedBlocked;
         }
-        m_Open = !m_Open;
-        return m_Open ? HintDrawerAction::Opened : HintDrawerAction::Closed;
+        m_Open = false;
+        return HintDrawerAction::Closed;
     }
 
     bool previousHint() noexcept {
@@ -120,13 +112,12 @@ public:
     }
 
     void reset() noexcept {
-        m_Unlocked = false;
         m_Open = false;
         m_CurrentIndex = 0;
     }
 
-    [[nodiscard]] bool unlocked() const noexcept {
-        return m_Unlocked;
+    [[nodiscard]] bool locked() const noexcept {
+        return !m_Open;
     }
 
     [[nodiscard]] bool open() const noexcept {
@@ -156,7 +147,6 @@ public:
 private:
     std::vector<HintEntry> m_Hints;
     std::size_t m_CurrentIndex = 0;
-    bool m_Unlocked = false;
     bool m_Open = false;
 };
 

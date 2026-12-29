@@ -453,20 +453,20 @@ void testPersistsSandboxState() {
 
 void testHintDrawerKeyInteractionAndPagination() {
     game::core::HintDrawerState drawer;
-    require(!drawer.unlocked() && !drawer.open(), "hint drawer starts locked and closed");
+    require(drawer.locked() && !drawer.open(), "hint drawer starts locked and closed");
     require(drawer.hintCount() >= 3, "hint drawer provides placeholder hints");
     require(drawer.currentIndex() == 0 && !drawer.hasPrevious() && drawer.hasNext(),
         "hint drawer starts on the first placeholder hint");
 
     require(
         drawer.interactWithoutKey() == game::core::HintDrawerAction::LockedBlocked,
-        "clicking a locked hint drawer without the key is blocked");
-    require(!drawer.unlocked() && !drawer.open(), "blocked click leaves hint drawer locked");
+        "clicking a closed hint drawer without the key is blocked");
+    require(drawer.locked() && !drawer.open(), "blocked click leaves hint drawer closed and locked");
 
     require(
-        drawer.interactWithKey() == game::core::HintDrawerAction::UnlockedAndOpened,
-        "using the key on a locked hint drawer unlocks and opens it");
-    require(drawer.unlocked() && drawer.open(), "hint drawer is unlocked and open after key use");
+        drawer.interactWithKey() == game::core::HintDrawerAction::Opened,
+        "using the key on a closed hint drawer opens it");
+    require(!drawer.locked() && drawer.open(), "hint drawer is open after key use");
 
     require(drawer.nextHint() && drawer.currentIndex() == 1, "nextHint advances to second hint");
     require(drawer.hasPrevious(), "second hint allows navigating backward");
@@ -476,24 +476,27 @@ void testHintDrawerKeyInteractionAndPagination() {
 
     require(
         drawer.interactWithoutKey() == game::core::HintDrawerAction::Closed,
-        "clicking an unlocked open hint drawer without the key closes it");
-    require(drawer.unlocked() && !drawer.open(), "closing keeps the hint drawer unlocked");
+        "clicking an open hint drawer without the key closes it");
+    require(drawer.locked() && !drawer.open(), "closing re-locks the hint drawer");
     require(
-        drawer.interactWithoutKey() == game::core::HintDrawerAction::Opened,
-        "clicking an unlocked closed hint drawer without the key re-opens it");
-    require(drawer.unlocked() && drawer.open(), "hint drawer re-opens without needing the key");
+        drawer.interactWithoutKey() == game::core::HintDrawerAction::LockedBlocked,
+        "re-opening the hint drawer without the key is blocked again");
+    require(drawer.locked() && !drawer.open(), "hint drawer stays closed without a key");
 
     require(
-        drawer.interactWithKey() == game::core::HintDrawerAction::LockedAndClosed,
-        "using the key on an unlocked hint drawer locks and closes it");
-    require(!drawer.unlocked() && !drawer.open(), "hint drawer is locked and closed again");
+        drawer.interactWithKey() == game::core::HintDrawerAction::Opened,
+        "using the key opens the hint drawer again");
+    require(
+        drawer.interactWithKey() == game::core::HintDrawerAction::Closed,
+        "using the key on an open hint drawer closes it");
+    require(drawer.locked() && !drawer.open(), "hint drawer is closed and locked again");
 
     drawer.interactWithKey();
     drawer.nextHint();
     drawer.reset();
     require(
-        !drawer.unlocked() && !drawer.open() && drawer.currentIndex() == 0,
-        "reset restores locked state and returns to the first hint");
+        drawer.locked() && !drawer.open() && drawer.currentIndex() == 0,
+        "reset closes the hint drawer and returns to the first hint");
 }
 
 } // namespace
