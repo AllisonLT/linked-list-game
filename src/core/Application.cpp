@@ -214,6 +214,9 @@ Application::Application(SplashScreen* splash) {
     m_ColorShader = std::make_unique<ShaderProgram>(
         "assets/shaders/solid_color.vert",
         "assets/shaders/solid_color.frag");
+    m_NodeCardShader = std::make_unique<ShaderProgram>(
+        "assets/shaders/node_card.vert",
+        "assets/shaders/node_card.frag");
 
     updateSplash("Loading fonts", 0.55f);
     m_RobotoMonoValueTextRenderer = std::make_unique<TextRenderer>(
@@ -266,6 +269,12 @@ Application::Application(SplashScreen* splash) {
 }
 
 Application::~Application() {
+    if (m_NodeCardVertexBuffer != 0) {
+        glDeleteBuffers(1, &m_NodeCardVertexBuffer);
+    }
+    if (m_NodeCardVertexArray != 0) {
+        glDeleteVertexArrays(1, &m_NodeCardVertexArray);
+    }
     if (m_RectangleVertexBuffer != 0) {
         glDeleteBuffers(1, &m_RectangleVertexBuffer);
     }
@@ -804,6 +813,15 @@ void Application::createRectangleRenderer() {
     glBindBuffer(GL_ARRAY_BUFFER, m_RectangleVertexBuffer);
     glBufferData(GL_ARRAY_BUFFER, 12 * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(0);
+
+    glGenVertexArrays(1, &m_NodeCardVertexArray);
+    glGenBuffers(1, &m_NodeCardVertexBuffer);
+
+    glBindVertexArray(m_NodeCardVertexArray);
+    glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+    glBufferData(GL_ARRAY_BUFFER, 24 * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
     glEnableVertexAttribArray(0);
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -1970,41 +1988,113 @@ void Application::drawClamp(
 void Application::drawNodeCard(
     const ListExample& example,
     const view::NodeViewState& node) const {
-    constexpr float hoverOutlineWidth = 5.0f;
-    constexpr float selectedOutlineWidth = 8.0f;
-    constexpr float tapeSourceOutlineWidth = 7.0f;
-    constexpr float tapeTargetOutlineWidth = 8.0f;
+    constexpr float hoverGlowRadius = 24.0f;
+    constexpr float selectedGlowRadius = 28.0f;
+    constexpr float tapeTargetGlowRadius = 32.0f;
+    constexpr float tapeSourceGlowRadius = 28.0f;
+    constexpr float quadPadLeft = 42.0f;
+    constexpr float quadPadTop = 42.0f;
+    constexpr float quadPadRight = 58.0f;
+    constexpr float quadPadBottom = 64.0f;
+
     const render::NodeLayout layout = layoutFor(node);
     const bool selected = isNodeSelected(example, node.id);
     const bool tapeSource = isTapeSource(example, node.id);
     const bool hovered = isNodeHovered(example, node.id) && !tapeSource;
     const bool tapeTarget = isTapeTarget(example, node.id);
-    const float outlineWidth = tapeTarget
-                                   ? tapeTargetOutlineWidth
-                                   : (selected ? selectedOutlineWidth
-                                               : (hovered ? hoverOutlineWidth : 0.0f));
+    const bool dragged = isNodeDragged(example, node.id);
+
     const std::vector<Color>& palette = m_Theme->nodeCard.palette;
     const Color& cardColor = palette.empty()
                                  ? m_Theme->nodeCard.defaultFill
                                  : palette[node.paletteIndex % palette.size()];
 
+    Color glowColor{0.0f, 0.0f, 0.0f, 0.0f};
+    float glowRadius = 0.0f;
+    if (tapeTarget) {
+        glowColor = m_Theme->nodeCard.tapeTargetGlow;
+        glowColor.alpha = 0.95f;
+        glowRadius = tapeTargetGlowRadius;
+    } else if (selected) {
+        glowColor = m_Theme->nodeCard.selectedGlow;
+        glowColor.alpha = 0.90f;
+        glowRadius = selectedGlowRadius;
+    } else if (hovered) {
+        glowColor = m_Theme->nodeCard.hoverGlow;
+        glowColor.alpha = 0.80f;
+        glowRadius = hoverGlowRadius;
+    }
+
+    Color socketGlowColor{0.0f, 0.0f, 0.0f, 0.0f};
+    float socketGlowRadius = 0.0f;
     if (tapeSource) {
-        drawCircle(
-            layout.outputSocket.centerX,
-            layout.outputSocket.centerY,
-            layout.outputSocket.radius + tapeSourceOutlineWidth,
-            m_Theme->nodeCard.tapeSourceGlow);
+        socketGlowColor = m_Theme->nodeCard.tapeSourceGlow;
+        socketGlowColor.alpha = 0.92f;
+        socketGlowRadius = tapeSourceGlowRadius;
     }
 
-    if (outlineWidth > 0.0f) {
-        const Color& outlineColor =
-            tapeTarget ? m_Theme->nodeCard.tapeTargetGlow
-                       : (selected ? m_Theme->nodeCard.selectedGlow
-                                   : m_Theme->nodeCard.hoverGlow);
-        drawNodeSilhouette(layout, outlineWidth, outlineColor);
-    }
+    const float elevation =
+        dragged ? 1.0f : ((hovered || selected || tapeTarget) ? 0.28f : 0.0f);
 
-    drawNodeSilhouette(layout, 0.0f, cardColor);
+    const float left = layout.card.x - quadPadLeft;
+    const float top = layout.card.y - quadPadTop;
+    const float right = layout.outputSocket.centerX + layout.outputSocket.radius + quadPadRight;
+    const float bottom = layout.card.y + layout.card.height + quadPadBottom;
+
+    const float vertices[] = {
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(top), right, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(bottom), left, bottom,
+    };
+
+    m_NodeCardShader->use();
+    m_NodeCardShader->setVec4(
+        "u_CardRect",
+        layout.card.x,
+        layout.card.y,
+        layout.card.width,
+        layout.card.height);
+    m_NodeCardShader->setVec3(
+        "u_DockCircle",
+        layout.referenceDock.centerX,
+        layout.referenceDock.centerY,
+        layout.referenceDock.radius);
+    m_NodeCardShader->setVec3(
+        "u_SocketCircle",
+        layout.outputSocket.centerX,
+        layout.outputSocket.centerY,
+        layout.outputSocket.radius);
+    m_NodeCardShader->setVec4(
+        "u_CardColor",
+        cardColor.red,
+        cardColor.green,
+        cardColor.blue,
+        cardColor.alpha);
+    m_NodeCardShader->setVec4(
+        "u_GlowColor",
+        glowColor.red,
+        glowColor.green,
+        glowColor.blue,
+        glowColor.alpha);
+    m_NodeCardShader->setFloat("u_GlowRadius", glowRadius);
+    m_NodeCardShader->setVec4(
+        "u_SocketGlowColor",
+        socketGlowColor.red,
+        socketGlowColor.green,
+        socketGlowColor.blue,
+        socketGlowColor.alpha);
+    m_NodeCardShader->setFloat("u_SocketGlowRadius", socketGlowRadius);
+    m_NodeCardShader->setFloat("u_Elevation", elevation);
+
+    glBindVertexArray(m_NodeCardVertexArray);
+    glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
 }
 
 void Application::drawNodeText(
@@ -2017,21 +2107,40 @@ void Application::drawNodeText(
                          (layout.card.width -
                           m_RobotoMonoValueTextRenderer->measureWidth(value)) /
                              2.0f;
+    const float valueY = layout.card.y + (layout.card.height + 32.0f) / 2.0f;
     const float pointerLabelX = layout.outputSocket.centerX -
                                 m_RobotoMonoPointerTextRenderer->measureWidth(nextLabel) / 2.0f;
+    const float pointerLabelY = layout.outputSocket.centerY + 7.0f;
 
+    // Subtle embossed drop shadows lift typography off the 3D card surface
+    m_RobotoMonoValueTextRenderer->draw(
+        value,
+        valueX + 2.0f,
+        valueY + 3.0f,
+        0.02f,
+        0.04f,
+        0.08f,
+        0.42f);
     m_RobotoMonoValueTextRenderer->draw(
         value,
         valueX,
-        layout.card.y + (layout.card.height + 32.0f) / 2.0f,
+        valueY,
         m_Theme->nodeCard.text.red,
         m_Theme->nodeCard.text.green,
         m_Theme->nodeCard.text.blue,
         m_Theme->nodeCard.text.alpha);
     m_RobotoMonoPointerTextRenderer->draw(
         nextLabel,
+        pointerLabelX + 1.5f,
+        pointerLabelY + 2.0f,
+        0.02f,
+        0.04f,
+        0.08f,
+        0.36f);
+    m_RobotoMonoPointerTextRenderer->draw(
+        nextLabel,
         pointerLabelX,
-        layout.outputSocket.centerY + 7.0f,
+        pointerLabelY,
         m_Theme->nodeCard.text.red,
         m_Theme->nodeCard.text.green,
         m_Theme->nodeCard.text.blue,
@@ -2201,129 +2310,6 @@ void Application::drawNullEndpoint(const view::NodeViewState& node) const {
         m_Theme->pointer.label.green,
         m_Theme->pointer.label.blue,
         m_Theme->pointer.label.alpha);
-}
-
-void Application::drawNodeSilhouette(
-    const render::NodeLayout& layout,
-    float glowExpansion,
-    const Color& fillColor) const {
-    const render::Rectangle expandedCard{
-        .x = layout.card.x - glowExpansion,
-        .y = layout.card.y - glowExpansion,
-        .width = layout.card.width + (2.0f * glowExpansion),
-        .height = layout.card.height + (2.0f * glowExpansion),
-    };
-    const render::Circle dockCutout{
-        .centerX = layout.referenceDock.centerX,
-        .centerY = layout.referenceDock.centerY,
-        .radius = std::max(0.0f, layout.referenceDock.radius - glowExpansion),
-    };
-
-    drawRectangleWithCircularCutout(expandedCard, dockCutout, fillColor);
-    drawCircle(
-        layout.outputSocket.centerX,
-        layout.outputSocket.centerY,
-        layout.outputSocket.radius + glowExpansion,
-        fillColor);
-}
-
-void Application::drawRectangleWithCircularCutout(
-    const render::Rectangle& rectangle,
-    const render::Circle& cutout,
-    const Color& color) const {
-    std::vector<float> vertices;
-    vertices.reserve((CIRCLE_SEGMENTS * 12) + 24);
-    const float rectangleLeft = rectangle.x;
-    const float rectangleRight = rectangle.x + rectangle.width;
-    const float rectangleTop = rectangle.y;
-    const float rectangleBottom = rectangle.y + rectangle.height;
-    const float cutoutTop = cutout.centerY - cutout.radius;
-    const float cutoutBottom = cutout.centerY + cutout.radius;
-
-    const auto appendRectangle = [&vertices](float left, float top, float right, float bottom) {
-        vertices.insert(
-            vertices.end(),
-            {
-                toNormalizedDeviceX(left), toNormalizedDeviceY(top),
-                toNormalizedDeviceX(right), toNormalizedDeviceY(top),
-                toNormalizedDeviceX(right), toNormalizedDeviceY(bottom),
-                toNormalizedDeviceX(left), toNormalizedDeviceY(top),
-                toNormalizedDeviceX(right), toNormalizedDeviceY(bottom),
-                toNormalizedDeviceX(left), toNormalizedDeviceY(bottom),
-            });
-    };
-    const auto appendQuadrilateral = [&vertices](
-                                        float firstLeft,
-                                        float firstRight,
-                                        float firstY,
-                                        float secondLeft,
-                                        float secondRight,
-                                        float secondY) {
-        vertices.insert(
-            vertices.end(),
-            {
-                toNormalizedDeviceX(firstLeft), toNormalizedDeviceY(firstY),
-                toNormalizedDeviceX(firstRight), toNormalizedDeviceY(firstY),
-                toNormalizedDeviceX(secondRight), toNormalizedDeviceY(secondY),
-                toNormalizedDeviceX(firstLeft), toNormalizedDeviceY(firstY),
-                toNormalizedDeviceX(secondRight), toNormalizedDeviceY(secondY),
-                toNormalizedDeviceX(secondLeft), toNormalizedDeviceY(secondY),
-            });
-    };
-
-    if (rectangleTop < cutoutTop) {
-        appendRectangle(rectangleLeft, rectangleTop, rectangleRight, std::min(rectangleBottom, cutoutTop));
-    }
-    if (rectangleBottom > cutoutBottom) {
-        appendRectangle(rectangleLeft, std::max(rectangleTop, cutoutBottom), rectangleRight, rectangleBottom);
-    }
-
-    const float cutoutVisibleTop = std::max(rectangleTop, cutoutTop);
-    const float cutoutVisibleBottom = std::min(rectangleBottom, cutoutBottom);
-    if (cutoutVisibleTop < cutoutVisibleBottom) {
-        for (int segment = 0; segment < CIRCLE_SEGMENTS; ++segment) {
-            const float startY = cutoutVisibleTop +
-                                 (cutoutVisibleBottom - cutoutVisibleTop) * segment / CIRCLE_SEGMENTS;
-            const float endY = cutoutVisibleTop +
-                               (cutoutVisibleBottom - cutoutVisibleTop) * (segment + 1) / CIRCLE_SEGMENTS;
-            const float startDistanceY = startY - cutout.centerY;
-            const float endDistanceY = endY - cutout.centerY;
-            const float startHalfWidth = std::sqrt(std::max(
-                0.0f,
-                (cutout.radius * cutout.radius) - (startDistanceY * startDistanceY)));
-            const float endHalfWidth = std::sqrt(std::max(
-                0.0f,
-                (cutout.radius * cutout.radius) - (endDistanceY * endDistanceY)));
-
-            appendQuadrilateral(
-                rectangleLeft,
-                cutout.centerX - startHalfWidth,
-                startY,
-                rectangleLeft,
-                cutout.centerX - endHalfWidth,
-                endY);
-            appendQuadrilateral(
-                cutout.centerX + startHalfWidth,
-                rectangleRight,
-                startY,
-                cutout.centerX + endHalfWidth,
-                rectangleRight,
-                endY);
-        }
-    }
-
-    m_ColorShader->use();
-    m_ColorShader->setColor(color.red, color.green, color.blue, color.alpha);
-    glBindVertexArray(m_RectangleVertexArray);
-    glBindBuffer(GL_ARRAY_BUFFER, m_RectangleVertexBuffer);
-    glBufferData(
-        GL_ARRAY_BUFFER,
-        static_cast<GLsizeiptr>(vertices.size() * sizeof(float)),
-        vertices.data(),
-        GL_DYNAMIC_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size() / 2));
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glBindVertexArray(0);
 }
 
 void Application::drawCircle(float centerX, float centerY, float radius, const Color& color) const {
@@ -3040,6 +3026,19 @@ bool Application::isNodeHovered(const ListExample& example, model::NodeId id) co
 
 bool Application::isNodeSelected(const ListExample& example, model::NodeId id) const {
     return m_SelectedNode && m_SelectedNode->example == &example && m_SelectedNode->id == id;
+}
+
+bool Application::isNodeDragged(const ListExample& example, model::NodeId id) const {
+    if (!m_DragState || m_DragState->node.example != &example) {
+        return false;
+    }
+    if (m_DragState->node.id == id) {
+        return true;
+    }
+    return std::any_of(
+        m_DragState->downstreamNodes.begin(),
+        m_DragState->downstreamNodes.end(),
+        [id](const DraggedNode& candidate) { return candidate.id == id; });
 }
 
 render::NodeLayout Application::layoutFor(const view::NodeViewState& node) {

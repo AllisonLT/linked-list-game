@@ -116,6 +116,21 @@ void ShaderProgram::setColor(float red, float green, float blue, float alpha) co
     glUniform4f(colorLocation, red, green, blue, alpha);
 }
 
+void ShaderProgram::setFloat(const char* name, float value) const {
+    const GLint location = glGetUniformLocation(m_Program, name);
+    glUniform1f(location, value);
+}
+
+void ShaderProgram::setVec3(const char* name, float x, float y, float z) const {
+    const GLint location = glGetUniformLocation(m_Program, name);
+    glUniform3f(location, x, y, z);
+}
+
+void ShaderProgram::setVec4(const char* name, float x, float y, float z, float w) const {
+    const GLint location = glGetUniformLocation(m_Program, name);
+    glUniform4f(location, x, y, z, w);
+}
+
 void ShaderProgram::setInteger(const char* name, int value) const {
     const GLint location = glGetUniformLocation(m_Program, name);
     glUniform1i(location, value);

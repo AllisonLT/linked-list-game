@@ -34,6 +34,9 @@ public:
 
     void use() const;
     void setColor(float red, float green, float blue, float alpha) const;
+    void setFloat(const char* name, float value) const;
+    void setVec3(const char* name, float x, float y, float z) const;
+    void setVec4(const char* name, float x, float y, float z, float w) const;
     void setInteger(const char* name, int value) const;
 
 private:

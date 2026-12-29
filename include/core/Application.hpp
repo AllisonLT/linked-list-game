@@ -183,14 +183,6 @@ private:
         float sizeScale) const;
     void drawNullEndpoint(const view::NodeViewState& node) const;
     void drawCircle(float centerX, float centerY, float radius, const Color& color) const;
-    void drawNodeSilhouette(
-        const render::NodeLayout& layout,
-        float glowExpansion,
-        const Color& fillColor) const;
-    void drawRectangleWithCircularCutout(
-        const render::Rectangle& rectangle,
-        const render::Circle& cutout,
-        const Color& color) const;
     void drawRectangle(const render::Rectangle& rectangle, const Color& color) const;
     void enableCanvasScissor(const render::Rectangle& rectangle) const;
     void recordCode(std::string line, CodeEntryKind kind = CodeEntryKind::Statement);
@@ -250,6 +242,7 @@ private:
     [[nodiscard]] std::optional<NodeReference> findTopmostCard(float x, float y) const;
     [[nodiscard]] bool isNodeHovered(const ListExample& example, model::NodeId id) const;
     [[nodiscard]] bool isNodeSelected(const ListExample& example, model::NodeId id) const;
+    [[nodiscard]] bool isNodeDragged(const ListExample& example, model::NodeId id) const;
     [[nodiscard]] static render::NodeLayout layoutFor(const view::NodeViewState& node);
     [[nodiscard]] view::NodeViewState& findNodeVisual(
         std::vector<view::NodeViewState>& nodes,
@@ -261,6 +254,7 @@ private:
     std::unique_ptr<Theme> m_Theme;
     std::unique_ptr<Window> m_Window;
     std::unique_ptr<ShaderProgram> m_ColorShader;
+    std::unique_ptr<ShaderProgram> m_NodeCardShader;
     std::unique_ptr<TextRenderer> m_RobotoMonoValueTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoMonoPointerTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoRegularTextRenderer;
@@ -300,6 +294,8 @@ private:
     std::mt19937 m_RandomEngine{std::random_device{}()};
     unsigned int m_RectangleVertexArray = 0;
     unsigned int m_RectangleVertexBuffer = 0;
+    unsigned int m_NodeCardVertexArray = 0;
+    unsigned int m_NodeCardVertexBuffer = 0;
 };
 
 } // namespace game::core
