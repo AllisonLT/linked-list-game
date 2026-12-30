@@ -1,3 +1,21 @@
+/*
+ * LinkedListGame - A Random Linked List Game
+ * Copyright (C) 2026 Zi Ye
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
 #include "core/Application.hpp"
 #include "core/Input.hpp"
 #include "core/SplashScreen.hpp"
@@ -56,17 +74,22 @@ constexpr render::Rectangle RUBBISH_BIN_DROP_AREA{
     RUBBISH_BIN_WIDTH + 24.0f,
     RUBBISH_BIN_HEIGHT + 30.0f,
 };
-constexpr render::Rectangle HINT_DRAWER_HANDLE{
-    1595.0f,
-    DRAWER_Y + 20.0f,
-    90.0f,
-    10.0f,
+constexpr float HINT_DRAWER_X = 1450.0f;
+constexpr float HINT_DRAWER_WIDTH = 380.0f;
+constexpr float HINT_DRAWER_TRAY_HEIGHT = CODE_DRAWER_TRAY_HEIGHT;
+constexpr float HINT_DRAWER_HEADER_HEIGHT = CODE_DRAWER_HEADER_HEIGHT;
+constexpr float HINT_DRAWER_LINE_HEIGHT = CODE_DRAWER_LINE_HEIGHT;
+constexpr render::Rectangle HINT_DRAWER_PREV_BUTTON{
+    HINT_DRAWER_X + HINT_DRAWER_WIDTH - 110.0f,
+    DRAWER_Y + 13.0f,
+    42.0f,
+    26.0f,
 };
-constexpr render::Rectangle HINT_DRAWER_KEY_TARGET{
-    HINT_DRAWER_HANDLE.x - 6.0f,
-    HINT_DRAWER_HANDLE.y - 6.0f,
-    HINT_DRAWER_HANDLE.width + 12.0f,
-    HINT_DRAWER_HANDLE.height + 12.0f,
+constexpr render::Rectangle HINT_DRAWER_NEXT_BUTTON{
+    HINT_DRAWER_X + HINT_DRAWER_WIDTH - 62.0f,
+    DRAWER_Y + 13.0f,
+    42.0f,
+    26.0f,
 };
 const std::filesystem::path INITIAL_SANDBOX_PATH{"assets/sandbox/initial.json"};
 const std::filesystem::path SANDBOX_SAVE_PATH{"saves/sandbox.json"};
@@ -191,6 +214,18 @@ Application::Application(SplashScreen* splash) {
     m_ColorShader = std::make_unique<ShaderProgram>(
         "assets/shaders/solid_color.vert",
         "assets/shaders/solid_color.frag");
+    m_NodeCardShader = std::make_unique<ShaderProgram>(
+        "assets/shaders/node_card.vert",
+        "assets/shaders/node_card.frag");
+    m_WoodShader = std::make_unique<ShaderProgram>(
+        "assets/shaders/wood.vert",
+        "assets/shaders/wood.frag");
+    m_RubbishBinShader = std::make_unique<ShaderProgram>(
+        "assets/shaders/rubbish_bin.vert",
+        "assets/shaders/rubbish_bin.frag");
+    m_ScrollShader = std::make_unique<ShaderProgram>(
+        "assets/shaders/scroll.vert",
+        "assets/shaders/scroll.frag");
 
     updateSplash("Loading fonts", 0.55f);
     m_RobotoMonoValueTextRenderer = std::make_unique<TextRenderer>(
@@ -243,6 +278,12 @@ Application::Application(SplashScreen* splash) {
 }
 
 Application::~Application() {
+    if (m_NodeCardVertexBuffer != 0) {
+        glDeleteBuffers(1, &m_NodeCardVertexBuffer);
+    }
+    if (m_NodeCardVertexArray != 0) {
+        glDeleteVertexArrays(1, &m_NodeCardVertexArray);
+    }
     if (m_RectangleVertexBuffer != 0) {
         glDeleteBuffers(1, &m_RectangleVertexBuffer);
     }
@@ -280,13 +321,29 @@ void Application::update(float deltaTime) {
     updateAdvanceFeedback(m_TempAdvanceFeedback, m_TempAdvanceFeedbackRemaining);
 
     constexpr float drawerAnimationSpeed = 6.5f;
-    const float drawerTarget = m_CodeDrawerOpen ? 1.0f : 0.0f;
-    if (m_CodeDrawerOpenAmount < drawerTarget) {
-        m_CodeDrawerOpenAmount =
-            std::min(drawerTarget, m_CodeDrawerOpenAmount + deltaTime * drawerAnimationSpeed);
-    } else if (m_CodeDrawerOpenAmount > drawerTarget) {
-        m_CodeDrawerOpenAmount =
-            std::max(drawerTarget, m_CodeDrawerOpenAmount - deltaTime * drawerAnimationSpeed);
+    const auto updateDrawerAmount = [deltaTime](float& openAmount, bool isOpen) {
+        const float target = isOpen ? 1.0f : 0.0f;
+        if (openAmount < target) {
+            openAmount = std::min(target, openAmount + deltaTime * drawerAnimationSpeed);
+        } else if (openAmount > target) {
+            openAmount = std::max(target, openAmount - deltaTime * drawerAnimationSpeed);
+        }
+    };
+    updateDrawerAmount(m_CodeDrawerOpenAmount, m_CodeDrawerOpen);
+    updateDrawerAmount(m_HintDrawerOpenAmount, m_HintDrawer.open());
+
+    if (m_HintLockedFeedbackRemaining > 0.0f) {
+        m_HintLockedFeedbackRemaining = std::max(0.0f, m_HintLockedFeedbackRemaining - deltaTime);
+    }
+
+    constexpr float binLidAnimationSpeed = 8.5f;
+    const float binLidTarget = isRubbishBinDropTarget() ? 1.0f : 0.0f;
+    if (m_RubbishBinOpenAmount < binLidTarget) {
+        m_RubbishBinOpenAmount =
+            std::min(binLidTarget, m_RubbishBinOpenAmount + deltaTime * binLidAnimationSpeed);
+    } else if (m_RubbishBinOpenAmount > binLidTarget) {
+        m_RubbishBinOpenAmount =
+            std::max(binLidTarget, m_RubbishBinOpenAmount - deltaTime * binLidAnimationSpeed);
     }
 
     if (!m_NodeAnimations.empty()) {
@@ -340,13 +397,33 @@ void Application::render() {
     drawHeadIndicator(m_CorrectExample);
     drawClamp(CURR_CLAMP_CENTER_X, "curr", m_CurrNode);
     drawClamp(TEMP_CLAMP_CENTER_X, "temp", m_TempNode);
-    if (m_CodeDrawerOpenAmount > 0.001f) {
-        drawCodeDrawer();
+    const bool anyDrawerOpen =
+        m_CodeDrawerOpenAmount > 0.001f || m_HintDrawerOpenAmount > 0.001f;
+    if (anyDrawerOpen) {
+        if (m_CodeDrawerOpenAmount > 0.001f) {
+            drawCodeDrawer();
+        }
+        if (m_HintDrawerOpenAmount > 0.001f) {
+            drawHintDrawer();
+        }
         if (m_DragState) {
-            for (const DraggedNode& downstreamNode : m_DragState->downstreamNodes) {
-                drawNode({.example = m_DragState->node.example, .id = downstreamNode.id});
+            for (auto downstream = m_DragState->downstreamNodes.rbegin();
+                 downstream != m_DragState->downstreamNodes.rend();
+                 ++downstream) {
+                drawNode({.example = m_DragState->node.example, .id = downstream->id});
             }
             drawNode(m_DragState->node);
+            if (const std::optional<model::NodeId> headId = m_CorrectExample.list.head()) {
+                const bool headIsDragged =
+                    m_DragState->node.id == *headId ||
+                    std::any_of(
+                        m_DragState->downstreamNodes.begin(),
+                        m_DragState->downstreamNodes.end(),
+                        [headId](const DraggedNode& candidate) { return candidate.id == *headId; });
+                if (headIsDragged) {
+                    drawHeadIndicator(m_CorrectExample);
+                }
+            }
         }
     }
     drawTapePreview();
@@ -370,6 +447,15 @@ void Application::updateInteraction() {
             m_CodeLog.scrollBy(1, CODE_DRAWER_VISIBLE_LINES);
         }
     }
+    if (m_HintDrawerOpenAmount > 0.5f && Input::isMouseInsideCanvas() &&
+        isPointInsideRectangle(hintDrawerBoundsRect(), mouse.x, mouse.y)) {
+        const float scrollY = Input::getScrollDeltaY();
+        if (scrollY > 0.0f) {
+            m_HintDrawer.previousHint();
+        } else if (scrollY < 0.0f) {
+            m_HintDrawer.nextHint();
+        }
+    }
 
     const bool openDrawerControlsActive = m_CodeDrawerOpen && m_CodeDrawerOpenAmount > 0.85f;
     const bool clickedOpenCodeDrawerFace =
@@ -384,8 +470,19 @@ void Application::updateInteraction() {
     const bool clickedCodeClear =
         leftJustPressed && openDrawerControlsActive &&
         isPointInsideRectangle(CODE_DRAWER_CLEAR_BUTTON, mouse.x, mouse.y);
-    const bool blockedByOpenCodeDrawer =
-        leftJustPressed && isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y);
+    const bool openHintDrawerControlsActive =
+        m_HintDrawer.open() && m_HintDrawerOpenAmount > 0.85f;
+    const bool clickedOpenHintDrawerFace =
+        leftJustPressed && m_HintDrawerOpenAmount > 0.05f &&
+        isPointInsideRectangle(hintDrawerFaceRect(), mouse.x, mouse.y);
+    const bool clickedHintPrev =
+        leftJustPressed && openHintDrawerControlsActive &&
+        isPointInsideRectangle(HINT_DRAWER_PREV_BUTTON, mouse.x, mouse.y);
+    const bool clickedHintNext =
+        leftJustPressed && openHintDrawerControlsActive &&
+        isPointInsideRectangle(HINT_DRAWER_NEXT_BUTTON, mouse.x, mouse.y);
+    const bool blockedByOpenDrawer =
+        leftJustPressed && isPointBlockedByOpenDrawer(mouse.x, mouse.y);
 
     const std::optional<HeldTool> clickedTool =
         leftJustPressed
@@ -406,11 +503,26 @@ void Application::updateInteraction() {
     const bool clickedClosedCodeDrawerFace =
         leftJustPressed && m_CodeDrawerOpenAmount <= 0.05f &&
         isPointInsideRectangle(codeDrawerFaceRect(), mouse.x, mouse.y);
+    const bool clickedClosedHintDrawerFace =
+        leftJustPressed && m_HintDrawerOpenAmount <= 0.05f &&
+        isPointInsideRectangle(hintDrawerFaceRect(), mouse.x, mouse.y);
     const bool nodeHasInputPriority =
         leftJustPressed &&
         m_HeldTool == HeldTool::None &&
-        !isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y) &&
+        !isPointBlockedByOpenDrawer(mouse.x, mouse.y) &&
         findTopmostCard(mouse.x, mouse.y).has_value();
+
+    const auto handleHintDrawerFaceClick = [this]() {
+        if (m_HeldTool == HeldTool::Key) {
+            m_HintDrawer.interactWithKey();
+            m_HintLockedFeedbackRemaining = 0.0f;
+            m_HeldTool = HeldTool::None;
+        } else if (m_HintDrawer.interactWithoutKey() == HintDrawerAction::LockedBlocked) {
+            m_HintLockedFeedbackRemaining = ADVANCE_FEEDBACK_DURATION;
+        }
+        m_DragState.reset();
+        m_TapeDrag.reset();
+    };
 
     if (clickedOpenCodeDrawerFace) {
         m_CodeDrawerOpen = !m_CodeDrawerOpen;
@@ -422,12 +534,20 @@ void Application::updateInteraction() {
         m_CodeLog.scrollBy(1, CODE_DRAWER_VISIBLE_LINES);
     } else if (clickedCodeClear) {
         m_CodeLog.clear();
-    } else if (blockedByOpenCodeDrawer) {
+    } else if (clickedOpenHintDrawerFace) {
+        handleHintDrawerFaceClick();
+    } else if (clickedHintPrev) {
+        m_HintDrawer.previousHint();
+    } else if (clickedHintNext) {
+        m_HintDrawer.nextHint();
+    } else if (blockedByOpenDrawer) {
         m_TapeDrag.reset();
     } else if (clickedClosedCodeDrawerFace && !nodeHasInputPriority) {
         m_CodeDrawerOpen = true;
         m_DragState.reset();
         m_TapeDrag.reset();
+    } else if (clickedClosedHintDrawerFace && !nodeHasInputPriority) {
+        handleHintDrawerFaceClick();
     } else if (clickedTool && !nodeHasInputPriority) {
         m_HeldTool = m_HeldTool == *clickedTool ? HeldTool::None : *clickedTool;
         m_DragState.reset();
@@ -655,7 +775,7 @@ void Application::updateHoveredNode() {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
-    if (isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y)) {
+    if (isPointBlockedByOpenDrawer(mouse.x, mouse.y)) {
         m_HoveredNode.reset();
         return;
     }
@@ -669,7 +789,7 @@ void Application::updateHoveredScissorsTarget() {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
-    if (isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y)) {
+    if (isPointBlockedByOpenDrawer(mouse.x, mouse.y)) {
         m_HoveredScissorsTarget.reset();
         return;
     }
@@ -683,7 +803,7 @@ void Application::updateHoveredTapeTarget() {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
-    if (isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y)) {
+    if (isPointBlockedByOpenDrawer(mouse.x, mouse.y)) {
         m_HoveredTapeTarget.reset();
         return;
     }
@@ -697,7 +817,7 @@ void Application::updateHoveredTapeSource() {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
-    if (isPointBlockedByOpenCodeDrawer(mouse.x, mouse.y)) {
+    if (isPointBlockedByOpenDrawer(mouse.x, mouse.y)) {
         m_HoveredTapeSource.reset();
         return;
     }
@@ -714,6 +834,15 @@ void Application::createRectangleRenderer() {
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
     glEnableVertexAttribArray(0);
 
+    glGenVertexArrays(1, &m_NodeCardVertexArray);
+    glGenBuffers(1, &m_NodeCardVertexBuffer);
+
+    glBindVertexArray(m_NodeCardVertexArray);
+    glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+    glBufferData(GL_ARRAY_BUFFER, 24 * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(0);
+
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 }
@@ -722,17 +851,56 @@ void Application::drawWorkbench() const {
     constexpr float tableBorderWidth = 14.0f;
     const Theme& theme = *m_Theme;
 
-    drawRectangle(
+    drawWoodPanel(
         {WORKBENCH_X, WORKBENCH_Y, WORKBENCH_WIDTH, WORKBENCH_HEIGHT},
-        theme.workbench.border);
-    drawRectangle(
+        theme.workbench.border,
+        0.75f,
+        1.0f,
+        1.3f,
+        6.0f,
+        5.0f,
+        0.0f,
+        1.0f);
+    drawWoodPanel(
         {
             WORKBENCH_X + tableBorderWidth,
             WORKBENCH_Y + tableBorderWidth,
             WORKBENCH_WIDTH - (2.0f * tableBorderWidth),
             WORKBENCH_HEIGHT - (2.0f * tableBorderWidth),
         },
-        theme.workbench.surface);
+        theme.workbench.surface,
+        1.0f,
+        6.0f,
+        2.7f,
+        2.0f,
+        3.0f,
+        1.0f,
+        0.0f);
+
+    // Subtle brass corner joinery pegs on the outer wooden frame
+    const float pegOffset = tableBorderWidth * 0.5f;
+    const std::array<glm::vec2, 4> cornerPegs{
+        glm::vec2{WORKBENCH_X + pegOffset, WORKBENCH_Y + pegOffset},
+        glm::vec2{WORKBENCH_X + WORKBENCH_WIDTH - pegOffset, WORKBENCH_Y + pegOffset},
+        glm::vec2{WORKBENCH_X + pegOffset, WORKBENCH_Y + WORKBENCH_HEIGHT - pegOffset},
+        glm::vec2{
+            WORKBENCH_X + WORKBENCH_WIDTH - pegOffset,
+            WORKBENCH_Y + WORKBENCH_HEIGHT - pegOffset},
+    };
+    for (const glm::vec2& peg : cornerPegs) {
+        drawCircle(peg.x, peg.y, 4.2f, theme.workbench.drawers.frame);
+        drawCircle(peg.x - 0.5f, peg.y - 0.5f, 3.0f, theme.workbench.drawers.handle);
+    }
+
+    // Subtle engraved wood title highlight + dark lettering
+    m_RobotoRegularTextRenderer->draw(
+        "Pointer Workbench",
+        WORKBENCH_X + 33.5f,
+        WORKBENCH_Y + 46.5f,
+        0.96f,
+        0.86f,
+        0.70f,
+        0.34f);
     m_RobotoRegularTextRenderer->draw(
         "Pointer Workbench",
         WORKBENCH_X + 32.0f,
@@ -769,7 +937,9 @@ void Application::drawWorkbench() const {
     drawTemplateScroll();
     drawToolbox();
     drawRubbishBin();
-    drawHintDrawer();
+    if (m_HintDrawerOpenAmount <= 0.001f) {
+        drawHintDrawer();
+    }
     if (m_CodeDrawerOpenAmount <= 0.001f) {
         drawCodeDrawer();
     }
@@ -778,15 +948,33 @@ void Application::drawWorkbench() const {
 void Application::drawToolbox() const {
     const Theme::Workbench::Toolbox& toolbox = m_Theme->workbench.toolbox;
 
-    drawRectangle({TOOLBOX_X, TOOLBOX_Y, TOOLBOX_WIDTH, TOOLBOX_HEIGHT}, toolbox.border);
-    drawRectangle(
+    drawWoodPanel(
+        {TOOLBOX_X, TOOLBOX_Y, TOOLBOX_WIDTH, TOOLBOX_HEIGHT},
+        toolbox.border,
+        0.70f,
+        1.0f,
+        4.1f,
+        5.0f,
+        4.0f,
+        0.0f,
+        0.85f,
+        true);
+    drawWoodPanel(
         {
             TOOLBOX_X + 10.0f,
             TOOLBOX_Y + 10.0f,
             TOOLBOX_WIDTH - 20.0f,
             TOOLBOX_HEIGHT - 20.0f,
         },
-        toolbox.surface);
+        toolbox.surface,
+        0.85f,
+        1.0f,
+        5.9f,
+        2.0f,
+        2.5f,
+        0.85f,
+        0.0f,
+        true);
     m_RobotoMonoPointerTextRenderer->draw(
         "TOOLBOX",
         TOOLBOX_X + 36.0f,
@@ -1049,17 +1237,62 @@ void Application::drawTemplateScroll() const {
         350.0f,
         390.0f,
     };
+    const Theme::Workbench::TemplateScroll& scrollTheme = m_Theme->workbench.templateScroll;
+    const Color& sealColor = m_Theme->workbench.toolbox.error;
 
-    drawRectangle(
-        {scroll.x + 9.0f, scroll.y + 10.0f, scroll.width, scroll.height},
-        m_Theme->workbench.templateScroll.shadow);
-    drawRectangle(scroll, m_Theme->workbench.templateScroll.paper);
-    drawRectangle(
-        {scroll.x - 8.0f, scroll.y - 10.0f, scroll.width + 16.0f, 20.0f},
-        m_Theme->workbench.templateScroll.roll);
-    drawRectangle(
-        {scroll.x - 8.0f, scroll.y + scroll.height - 10.0f, scroll.width + 16.0f, 20.0f},
-        m_Theme->workbench.templateScroll.roll);
+    const float left = scroll.x - 32.0f;
+    const float top = scroll.y - 24.0f;
+    const float right = scroll.x + scroll.width + 46.0f;
+    const float bottom = scroll.y + scroll.height + 38.0f;
+
+    const float vertices[] = {
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(top), right, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(bottom), left, bottom,
+    };
+
+    m_ScrollShader->use();
+    m_ScrollShader->setVec4("u_ScrollRect", scroll.x, scroll.y, scroll.width, scroll.height);
+    m_ScrollShader->setVec4(
+        "u_PaperColor",
+        scrollTheme.paper.red,
+        scrollTheme.paper.green,
+        scrollTheme.paper.blue,
+        scrollTheme.paper.alpha);
+    m_ScrollShader->setVec4(
+        "u_RollColor",
+        scrollTheme.roll.red,
+        scrollTheme.roll.green,
+        scrollTheme.roll.blue,
+        scrollTheme.roll.alpha);
+    m_ScrollShader->setVec4(
+        "u_ShadowColor",
+        scrollTheme.shadow.red,
+        scrollTheme.shadow.green,
+        scrollTheme.shadow.blue,
+        scrollTheme.shadow.alpha);
+    m_ScrollShader->setVec4(
+        "u_InkColor",
+        scrollTheme.text.red,
+        scrollTheme.text.green,
+        scrollTheme.text.blue,
+        scrollTheme.text.alpha);
+    m_ScrollShader->setVec4(
+        "u_SealColor",
+        sealColor.red,
+        sealColor.green,
+        sealColor.blue,
+        sealColor.alpha);
+
+    glBindVertexArray(m_NodeCardVertexArray);
+    glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
 
     constexpr std::array<std::string_view, 5> placeholderLines{
         "// placeholder",
@@ -1071,89 +1304,362 @@ void Application::drawTemplateScroll() const {
     constexpr float textX = scroll.x + 28.0f;
     constexpr float textY = scroll.y + 70.0f;
     constexpr float lineHeight = 42.0f;
-    const Color& textColor = m_Theme->workbench.templateScroll.text;
+    const Color& textColor = scrollTheme.text;
+    const Color mutedInk{
+        .red = textColor.red + (scrollTheme.roll.red - textColor.red) * 0.42f,
+        .green = textColor.green + (scrollTheme.roll.green - textColor.green) * 0.42f,
+        .blue = textColor.blue + (scrollTheme.roll.blue - textColor.blue) * 0.42f,
+        .alpha = textColor.alpha,
+    };
     for (std::size_t line = 0; line < placeholderLines.size(); ++line) {
+        const float y = textY + static_cast<float>(line) * lineHeight;
+        const Color& ink = line == 0 ? mutedInk : textColor;
+        m_RobotoMonoPointerTextRenderer->draw(
+            placeholderLines[line],
+            textX + 0.8f,
+            y + 1.0f,
+            1.0f,
+            0.98f,
+            0.92f,
+            0.38f);
         m_RobotoMonoPointerTextRenderer->draw(
             placeholderLines[line],
             textX,
-            textY + static_cast<float>(line) * lineHeight,
-            textColor.red,
-            textColor.green,
-            textColor.blue,
-            textColor.alpha);
+            y,
+            ink.red,
+            ink.green,
+            ink.blue,
+            ink.alpha);
     }
 }
 
 void Application::drawRubbishBin() const {
-    if (isRubbishBinDropTarget()) {
-        drawRectangle(
-            {
-                RUBBISH_BIN_DROP_AREA.x - 8.0f,
-                RUBBISH_BIN_DROP_AREA.y - 8.0f,
-                RUBBISH_BIN_DROP_AREA.width + 16.0f,
-                RUBBISH_BIN_DROP_AREA.height + 16.0f,
-            },
-            m_Theme->workbench.toolbox.errorGlow);
-    }
-    drawRectangle(
-        {RUBBISH_BIN_X - 12.0f, RUBBISH_BIN_Y, RUBBISH_BIN_WIDTH + 24.0f, 18.0f},
-        m_Theme->workbench.rubbishBin.lid);
-    drawRectangle(
-        {RUBBISH_BIN_X, RUBBISH_BIN_Y + 18.0f, RUBBISH_BIN_WIDTH, RUBBISH_BIN_HEIGHT},
-        m_Theme->workbench.rubbishBin.body);
-    drawRectangle(
-        {RUBBISH_BIN_X + 36.0f, RUBBISH_BIN_Y - 12.0f, RUBBISH_BIN_WIDTH - 72.0f, 12.0f},
-        m_Theme->workbench.rubbishBin.lid);
-    drawRectangle(
-        {RUBBISH_BIN_X + 40.0f, RUBBISH_BIN_Y + 38.0f, 10.0f, RUBBISH_BIN_HEIGHT - 38.0f},
-        m_Theme->workbench.rubbishBin.detail);
-    drawRectangle(
-        {RUBBISH_BIN_X + 70.0f, RUBBISH_BIN_Y + 38.0f, 10.0f, RUBBISH_BIN_HEIGHT - 38.0f},
-        m_Theme->workbench.rubbishBin.detail);
-    drawRectangle(
-        {RUBBISH_BIN_X + 100.0f, RUBBISH_BIN_Y + 38.0f, 10.0f, RUBBISH_BIN_HEIGHT - 38.0f},
-        m_Theme->workbench.rubbishBin.detail);
+    const Theme::Workbench::RubbishBin& bin = m_Theme->workbench.rubbishBin;
+    const Theme::Workbench::Toolbox& toolbox = m_Theme->workbench.toolbox;
+
+    const float t = std::clamp(m_RubbishBinOpenAmount, 0.0f, 1.0f);
+    const float easedOpen = t * t * (3.0f - 2.0f * t);
+
+    const float left = RUBBISH_BIN_X - 52.0f;
+    const float top = RUBBISH_BIN_Y - 62.0f;
+    const float right = RUBBISH_BIN_X + RUBBISH_BIN_WIDTH + 56.0f;
+    const float bottom = RUBBISH_BIN_Y + RUBBISH_BIN_HEIGHT + 58.0f;
+
+    const float vertices[] = {
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(top), right, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(bottom), left, bottom,
+    };
+
+    m_RubbishBinShader->use();
+    m_RubbishBinShader->setVec4(
+        "u_BinRect",
+        RUBBISH_BIN_X,
+        RUBBISH_BIN_Y + 18.0f,
+        RUBBISH_BIN_WIDTH,
+        RUBBISH_BIN_HEIGHT);
+    m_RubbishBinShader->setVec4(
+        "u_BodyColor",
+        bin.body.red,
+        bin.body.green,
+        bin.body.blue,
+        bin.body.alpha);
+    m_RubbishBinShader->setVec4(
+        "u_LidColor",
+        bin.lid.red,
+        bin.lid.green,
+        bin.lid.blue,
+        bin.lid.alpha);
+    m_RubbishBinShader->setVec4(
+        "u_DetailColor",
+        bin.detail.red,
+        bin.detail.green,
+        bin.detail.blue,
+        bin.detail.alpha);
+    m_RubbishBinShader->setVec4(
+        "u_GlowColor",
+        toolbox.errorGlow.red,
+        toolbox.errorGlow.green,
+        toolbox.errorGlow.blue,
+        easedOpen * 0.92f);
+    m_RubbishBinShader->setFloat("u_OpenAmount", easedOpen);
+
+    glBindVertexArray(m_NodeCardVertexArray);
+    glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
+
     constexpr std::string_view label = "DELETE";
+    const float labelX =
+        RUBBISH_BIN_X +
+        (RUBBISH_BIN_WIDTH - m_RobotoMonoPointerTextRenderer->measureWidth(label)) / 2.0f;
+    const float labelY = RUBBISH_BIN_Y + RUBBISH_BIN_HEIGHT + 48.0f;
+    const float labelR = bin.label.red + (toolbox.error.red - bin.label.red) * easedOpen;
+    const float labelG = bin.label.green + (toolbox.error.green - bin.label.green) * easedOpen;
+    const float labelB = bin.label.blue + (toolbox.error.blue - bin.label.blue) * easedOpen;
+
     m_RobotoMonoPointerTextRenderer->draw(
         label,
-        RUBBISH_BIN_X + (RUBBISH_BIN_WIDTH - m_RobotoMonoPointerTextRenderer->measureWidth(label)) / 2.0f,
-        RUBBISH_BIN_Y + RUBBISH_BIN_HEIGHT + 46.0f,
-        m_Theme->workbench.rubbishBin.label.red,
-        m_Theme->workbench.rubbishBin.label.green,
-        m_Theme->workbench.rubbishBin.label.blue,
-        m_Theme->workbench.rubbishBin.label.alpha);
+        labelX + 1.0f,
+        labelY + 1.5f,
+        1.0f,
+        1.0f,
+        1.0f,
+        0.38f);
+    m_RobotoMonoPointerTextRenderer->draw(
+        label,
+        labelX,
+        labelY,
+        labelR,
+        labelG,
+        labelB,
+        bin.label.alpha);
 }
 
 void Application::drawHintDrawer() const {
-    constexpr render::Rectangle hintDrawer{1450.0f, DRAWER_Y, 380.0f, DRAWER_HEIGHT};
+    const Theme::Workbench::Drawers& drawers = m_Theme->workbench.drawers;
+    const Theme::Workbench::Toolbox& toolbox = m_Theme->workbench.toolbox;
+    const render::Rectangle face = hintDrawerFaceRect();
+    const float trayHeight = face.y - DRAWER_Y;
 
-    drawRectangle(
+    // Outer wooden drawer frame covering both the pulled-out tray and front face
+    drawWoodPanel(
         {
-            hintDrawer.x - 6.0f,
-            hintDrawer.y - 6.0f,
-            hintDrawer.width + 12.0f,
-            hintDrawer.height + 12.0f,
+            HINT_DRAWER_X - 6.0f,
+            DRAWER_Y - 6.0f,
+            HINT_DRAWER_WIDTH + 12.0f,
+            trayHeight + DRAWER_HEIGHT + 12.0f,
         },
-        m_Theme->workbench.drawers.frame);
-    drawRectangle(hintDrawer, m_Theme->workbench.drawers.face);
-    if (isKeyTargetHovered()) {
-        drawRectangle(
-            HINT_DRAWER_KEY_TARGET,
-            m_Theme->workbench.toolbox.selected);
+        drawers.frame,
+        0.65f,
+        1.0f,
+        7.4f,
+        4.0f,
+        3.0f,
+        0.0f,
+        0.75f);
+
+    if (trayHeight > 2.0f) {
+        // Wooden tray interior behind the hint panel (matching the Code Drawer interior)
+        drawWoodPanel(
+            {HINT_DRAWER_X, DRAWER_Y, HINT_DRAWER_WIDTH, trayHeight},
+            drawers.face,
+            0.85f,
+            1.0f,
+            8.2f,
+            0.0f,
+            2.0f,
+            0.55f,
+            0.0f);
+
+        const render::Rectangle panelRect{
+            HINT_DRAWER_X + 12.0f,
+            DRAWER_Y + 6.0f,
+            HINT_DRAWER_WIDTH - 24.0f,
+            std::max(0.0f, trayHeight - 12.0f),
+        };
+        if (panelRect.height > 4.0f) {
+            drawRectangle(
+                {
+                    panelRect.x - 2.0f,
+                    panelRect.y - 2.0f,
+                    panelRect.width + 4.0f,
+                    panelRect.height + 4.0f,
+                },
+                drawers.codeBorder);
+            drawRectangle(panelRect, drawers.codeBackground);
+
+            enableCanvasScissor(panelRect);
+
+            // Header strip with hint page indicator and < / > navigation buttons
+            const render::Rectangle headerRect{
+                panelRect.x,
+                panelRect.y,
+                panelRect.width,
+                HINT_DRAWER_HEADER_HEIGHT,
+            };
+            drawRectangle(headerRect, drawers.codeHeader);
+            drawRectangle(
+                {
+                    panelRect.x,
+                    panelRect.y + HINT_DRAWER_HEADER_HEIGHT - 2.0f,
+                    panelRect.width,
+                    2.0f,
+                },
+                drawers.codeBorder);
+
+            const std::string headerLabel =
+                "HINT " + std::to_string(m_HintDrawer.currentIndex() + 1) + " / " +
+                std::to_string(m_HintDrawer.hintCount());
+            m_RobotoMonoPointerTextRenderer->draw(
+                headerLabel,
+                panelRect.x + 14.0f,
+                panelRect.y + 26.0f,
+                drawers.codeText.red,
+                drawers.codeText.green,
+                drawers.codeText.blue,
+                drawers.codeText.alpha);
+
+            const glm::vec2 mouse = Input::getMousePosition();
+            const bool canHoverControls =
+                m_HintDrawer.open() && m_HintDrawerOpenAmount > 0.85f &&
+                Input::isMouseInsideCanvas();
+            const auto drawHeaderButton = [this, &drawers, &toolbox, &mouse, canHoverControls](
+                                              const render::Rectangle& rect,
+                                              std::string_view label,
+                                              bool enabled) {
+                const bool hovered =
+                    enabled && canHoverControls && isPointInsideRectangle(rect, mouse.x, mouse.y);
+                drawRectangle(rect, hovered ? toolbox.selected : drawers.codeBorder);
+                const Color& labelColor =
+                    hovered ? drawers.codeBackground
+                            : (enabled ? drawers.codeText : drawers.codeMuted);
+                const float textWidth = m_RobotoMonoPointerTextRenderer->measureWidth(label);
+                m_RobotoMonoPointerTextRenderer->draw(
+                    label,
+                    rect.x + (rect.width - textWidth) / 2.0f,
+                    rect.y + 20.0f,
+                    labelColor.red,
+                    labelColor.green,
+                    labelColor.blue,
+                    labelColor.alpha);
+            };
+            drawHeaderButton(HINT_DRAWER_PREV_BUTTON, "<", m_HintDrawer.hasPrevious());
+            drawHeaderButton(HINT_DRAWER_NEXT_BUTTON, ">", m_HintDrawer.hasNext());
+
+            // Highlighted hint title banner and placeholder hint body lines
+            const HintEntry& hint = m_HintDrawer.currentHint();
+            const float contentTopY = panelRect.y + HINT_DRAWER_HEADER_HEIGHT + 8.0f;
+            drawRectangle(
+                {
+                    panelRect.x + 6.0f,
+                    contentTopY,
+                    panelRect.width - 12.0f,
+                    HINT_DRAWER_LINE_HEIGHT - 2.0f,
+                },
+                drawers.codeActiveLine);
+            m_RobotoMonoPointerTextRenderer->draw(
+                hint.title,
+                panelRect.x + 16.0f,
+                contentTopY + 21.0f,
+                drawers.codeText.red,
+                drawers.codeText.green,
+                drawers.codeText.blue,
+                drawers.codeText.alpha);
+
+            const float bodyTopY = contentTopY + HINT_DRAWER_LINE_HEIGHT + 6.0f;
+            for (std::size_t lineIndex = 0; lineIndex < hint.lines.size(); ++lineIndex) {
+                const float baselineY =
+                    bodyTopY + static_cast<float>(lineIndex) * HINT_DRAWER_LINE_HEIGHT + 21.0f;
+                const Color& lineColor = lineIndex == 0 ? drawers.codeMuted : drawers.codeText;
+                m_RobotoMonoPointerTextRenderer->draw(
+                    hint.lines.at(lineIndex),
+                    panelRect.x + 16.0f,
+                    baselineY,
+                    lineColor.red,
+                    lineColor.green,
+                    lineColor.blue,
+                    lineColor.alpha);
+            }
+
+            drawRectangle(
+                {
+                    panelRect.x + 14.0f,
+                    panelRect.y + panelRect.height - 34.0f,
+                    panelRect.width - 28.0f,
+                    1.0f,
+                },
+                drawers.codeBorder);
+            m_RobotoMonoPointerTextRenderer->draw(
+                "// placeholder hint",
+                panelRect.x + 16.0f,
+                panelRect.y + panelRect.height - 11.0f,
+                drawers.codeMuted.red,
+                drawers.codeMuted.green,
+                drawers.codeMuted.blue,
+                drawers.codeMuted.alpha);
+
+            glDisable(GL_SCISSOR_TEST);
+        }
     }
+
+    // Drawer front face, handle & permanent keyhole (slides downward as the drawer opens)
+    const bool keyHovered = isKeyTargetHovered();
+    const bool faceHovered = isHintDrawerFaceHovered();
+    const bool lockedFeedbackActive = m_HintLockedFeedbackRemaining > 0.0f;
+    const bool highlightHandle = keyHovered || (m_HintDrawer.open() && faceHovered);
+
+    drawWoodPanel(face, drawers.face, 0.90f, 1.0f, 9.1f, 2.0f, 4.0f, 0.0f, 0.0f);
+    const float centerX = face.x + (face.width / 2.0f);
+    const render::Rectangle handle{
+        centerX - 45.0f,
+        face.y + 20.0f,
+        90.0f,
+        10.0f,
+    };
+    const render::Rectangle lockPlate{
+        centerX - 13.0f,
+        face.y + 10.0f,
+        26.0f,
+        30.0f,
+    };
+    if (lockedFeedbackActive) {
+        drawRectangle(
+            {handle.x - 6.0f, handle.y - 6.0f, handle.width + 12.0f, handle.height + 12.0f},
+            toolbox.errorGlow);
+        drawRectangle(
+            {lockPlate.x - 5.0f, lockPlate.y - 5.0f, lockPlate.width + 10.0f, lockPlate.height + 10.0f},
+            toolbox.errorGlow);
+    } else if (highlightHandle) {
+        drawRectangle(
+            {handle.x - 6.0f, handle.y - 6.0f, handle.width + 12.0f, handle.height + 12.0f},
+            toolbox.selected);
+        drawRectangle(
+            {lockPlate.x - 5.0f, lockPlate.y - 5.0f, lockPlate.width + 10.0f, lockPlate.height + 10.0f},
+            toolbox.selected);
+    }
+    const Color& hardwareColor =
+        lockedFeedbackActive
+            ? toolbox.error
+            : (highlightHandle ? toolbox.selected : drawers.handle);
+    drawRectangle(handle, hardwareColor);
     drawRectangle(
-        HINT_DRAWER_HANDLE,
-        isKeyTargetHovered()
-            ? m_Theme->workbench.toolbox.selected
-            : m_Theme->workbench.drawers.handle);
+        {lockPlate.x - 2.0f, lockPlate.y - 2.0f, lockPlate.width + 4.0f, lockPlate.height + 4.0f},
+        drawers.frame);
+    drawRectangle(lockPlate, hardwareColor);
+    drawCircle(centerX, face.y + 20.5f, 5.0f, drawers.frame);
+    drawRectangle(
+        {centerX - 2.5f, face.y + 22.0f, 5.0f, 11.5f},
+        drawers.frame);
+
     m_RobotoMonoPointerTextRenderer->draw(
-        "[LOCKED] HINTS",
-        hintDrawer.x + 38.0f,
-        hintDrawer.y + 37.0f,
-        m_Theme->workbench.drawers.label.red,
-        m_Theme->workbench.drawers.label.green,
-        m_Theme->workbench.drawers.label.blue,
-        m_Theme->workbench.drawers.label.alpha);
+        "HINTS",
+        face.x + 22.0f,
+        face.y + 34.0f,
+        drawers.label.red,
+        drawers.label.green,
+        drawers.label.blue,
+        drawers.label.alpha);
+
+    const std::string_view statusLabel =
+        m_HintDrawer.open()
+            ? "[CLOSE]"
+            : (keyHovered ? "[UNLOCK]" : "[LOCKED]");
+    const Color& statusColor = lockedFeedbackActive ? toolbox.error : drawers.label;
+    const float statusWidth = m_RobotoMonoPointerTextRenderer->measureWidth(statusLabel);
+    m_RobotoMonoPointerTextRenderer->draw(
+        statusLabel,
+        face.x + face.width - statusWidth - 20.0f,
+        face.y + 34.0f,
+        statusColor.red,
+        statusColor.green,
+        statusColor.blue,
+        statusColor.alpha);
 }
 
 void Application::drawCodeDrawer() const {
@@ -1162,20 +1668,34 @@ void Application::drawCodeDrawer() const {
     const float trayHeight = face.y - DRAWER_Y;
 
     // Outer wooden drawer frame covering both the pulled-out tray and front face
-    drawRectangle(
+    drawWoodPanel(
         {
             CODE_DRAWER_X - 6.0f,
             DRAWER_Y - 6.0f,
             CODE_DRAWER_WIDTH + 12.0f,
             trayHeight + DRAWER_HEIGHT + 12.0f,
         },
-        drawers.frame);
+        drawers.frame,
+        0.65f,
+        1.0f,
+        11.2f,
+        4.0f,
+        3.0f,
+        0.0f,
+        0.75f);
 
     if (trayHeight > 2.0f) {
         // Wooden tray interior behind the code panel
-        drawRectangle(
+        drawWoodPanel(
             {CODE_DRAWER_X, DRAWER_Y, CODE_DRAWER_WIDTH, trayHeight},
-            drawers.face);
+            drawers.face,
+            0.85f,
+            1.0f,
+            12.5f,
+            0.0f,
+            2.0f,
+            0.55f,
+            0.0f);
 
         const render::Rectangle panelRect{
             CODE_DRAWER_X + 12.0f,
@@ -1323,7 +1843,7 @@ void Application::drawCodeDrawer() const {
 
     // Drawer front face & handle (slides downward as the drawer opens)
     const bool faceHovered = isCodeDrawerFaceHovered();
-    drawRectangle(face, drawers.face);
+    drawWoodPanel(face, drawers.face, 0.90f, 1.0f, 13.8f, 2.0f, 4.0f, 0.0f, 0.0f);
     const render::Rectangle handle{
         face.x + (face.width / 2.0f) - 70.0f,
         face.y + 20.0f,
@@ -1502,30 +2022,8 @@ void Application::triggerAdvance(ClampTarget target) {
         std::string(clampName) + " = " + clampName + "->next; // -> \"" + nextValue + "\"");
     saveSandbox();
 
-    const auto enqueueAnimation = [this](
-                                      const NodeReference& node,
-                                      view::NodeViewState& visual,
-                                      float startX,
-                                      float startY,
-                                      float targetX,
-                                      float targetY) {
-        if (std::abs(targetX - startX) < 0.5f && std::abs(targetY - startY) < 0.5f) {
-            return;
-        }
-        visual.x = startX;
-        visual.y = startY;
-        m_NodeAnimations.push_back(
-            {
-                .node = node,
-                .startX = startX,
-                .startY = startY,
-                .targetX = targetX,
-                .targetY = targetY,
-                .progress = 0.0f,
-            });
-    };
-    enqueueAnimation(previousNode, prevVisual, prevStartX, prevStartY, prevTargetX, prevTargetY);
-    enqueueAnimation(nextNode, nextVisual, nextStartX, nextStartY, nextTargetX, nextTargetY);
+    enqueueNodeAnimation(previousNode, prevStartX, prevStartY, prevTargetX, prevTargetY);
+    enqueueNodeAnimation(nextNode, nextStartX, nextStartY, nextTargetX, nextTargetY);
 }
 
 void Application::pushNodeUpstreamFromClamp(
@@ -1619,6 +2117,29 @@ void Application::finishNodeAnimations() {
     m_NodeAnimations.clear();
 }
 
+void Application::enqueueNodeAnimation(
+    const NodeReference& node,
+    float startX,
+    float startY,
+    float targetX,
+    float targetY) {
+    if (std::abs(targetX - startX) < 0.5f && std::abs(targetY - startY) < 0.5f) {
+        return;
+    }
+    view::NodeViewState& visual = findNodeVisual(node.example->nodes, node.id);
+    visual.x = startX;
+    visual.y = startY;
+    m_NodeAnimations.push_back(
+        {
+            .node = node,
+            .startX = startX,
+            .startY = startY,
+            .targetX = targetX,
+            .targetY = targetY,
+            .progress = 0.0f,
+        });
+}
+
 void Application::raiseInDrawOrder(const NodeReference& node) {
     const auto iterator = std::find_if(
         m_DrawOrder.begin(),
@@ -1680,41 +2201,113 @@ void Application::drawClamp(
 void Application::drawNodeCard(
     const ListExample& example,
     const view::NodeViewState& node) const {
-    constexpr float hoverOutlineWidth = 5.0f;
-    constexpr float selectedOutlineWidth = 8.0f;
-    constexpr float tapeSourceOutlineWidth = 7.0f;
-    constexpr float tapeTargetOutlineWidth = 8.0f;
+    constexpr float hoverGlowRadius = 24.0f;
+    constexpr float selectedGlowRadius = 28.0f;
+    constexpr float tapeTargetGlowRadius = 32.0f;
+    constexpr float tapeSourceGlowRadius = 28.0f;
+    constexpr float quadPadLeft = 42.0f;
+    constexpr float quadPadTop = 42.0f;
+    constexpr float quadPadRight = 58.0f;
+    constexpr float quadPadBottom = 64.0f;
+
     const render::NodeLayout layout = layoutFor(node);
     const bool selected = isNodeSelected(example, node.id);
     const bool tapeSource = isTapeSource(example, node.id);
     const bool hovered = isNodeHovered(example, node.id) && !tapeSource;
     const bool tapeTarget = isTapeTarget(example, node.id);
-    const float outlineWidth = tapeTarget
-                                   ? tapeTargetOutlineWidth
-                                   : (selected ? selectedOutlineWidth
-                                               : (hovered ? hoverOutlineWidth : 0.0f));
+    const bool dragged = isNodeDragged(example, node.id);
+
     const std::vector<Color>& palette = m_Theme->nodeCard.palette;
     const Color& cardColor = palette.empty()
                                  ? m_Theme->nodeCard.defaultFill
                                  : palette[node.paletteIndex % palette.size()];
 
+    Color glowColor{0.0f, 0.0f, 0.0f, 0.0f};
+    float glowRadius = 0.0f;
+    if (tapeTarget) {
+        glowColor = m_Theme->nodeCard.tapeTargetGlow;
+        glowColor.alpha = 0.95f;
+        glowRadius = tapeTargetGlowRadius;
+    } else if (selected) {
+        glowColor = m_Theme->nodeCard.selectedGlow;
+        glowColor.alpha = 0.90f;
+        glowRadius = selectedGlowRadius;
+    } else if (hovered) {
+        glowColor = m_Theme->nodeCard.hoverGlow;
+        glowColor.alpha = 0.80f;
+        glowRadius = hoverGlowRadius;
+    }
+
+    Color socketGlowColor{0.0f, 0.0f, 0.0f, 0.0f};
+    float socketGlowRadius = 0.0f;
     if (tapeSource) {
-        drawCircle(
-            layout.outputSocket.centerX,
-            layout.outputSocket.centerY,
-            layout.outputSocket.radius + tapeSourceOutlineWidth,
-            m_Theme->nodeCard.tapeSourceGlow);
+        socketGlowColor = m_Theme->nodeCard.tapeSourceGlow;
+        socketGlowColor.alpha = 0.92f;
+        socketGlowRadius = tapeSourceGlowRadius;
     }
 
-    if (outlineWidth > 0.0f) {
-        const Color& outlineColor =
-            tapeTarget ? m_Theme->nodeCard.tapeTargetGlow
-                       : (selected ? m_Theme->nodeCard.selectedGlow
-                                   : m_Theme->nodeCard.hoverGlow);
-        drawNodeSilhouette(layout, outlineWidth, outlineColor);
-    }
+    const float elevation =
+        dragged ? 1.0f : ((hovered || selected || tapeTarget) ? 0.28f : 0.0f);
 
-    drawNodeSilhouette(layout, 0.0f, cardColor);
+    const float left = layout.card.x - quadPadLeft;
+    const float top = layout.card.y - quadPadTop;
+    const float right = layout.outputSocket.centerX + layout.outputSocket.radius + quadPadRight;
+    const float bottom = layout.card.y + layout.card.height + quadPadBottom;
+
+    const float vertices[] = {
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(top), right, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(bottom), left, bottom,
+    };
+
+    m_NodeCardShader->use();
+    m_NodeCardShader->setVec4(
+        "u_CardRect",
+        layout.card.x,
+        layout.card.y,
+        layout.card.width,
+        layout.card.height);
+    m_NodeCardShader->setVec3(
+        "u_DockCircle",
+        layout.referenceDock.centerX,
+        layout.referenceDock.centerY,
+        layout.referenceDock.radius);
+    m_NodeCardShader->setVec3(
+        "u_SocketCircle",
+        layout.outputSocket.centerX,
+        layout.outputSocket.centerY,
+        layout.outputSocket.radius);
+    m_NodeCardShader->setVec4(
+        "u_CardColor",
+        cardColor.red,
+        cardColor.green,
+        cardColor.blue,
+        cardColor.alpha);
+    m_NodeCardShader->setVec4(
+        "u_GlowColor",
+        glowColor.red,
+        glowColor.green,
+        glowColor.blue,
+        glowColor.alpha);
+    m_NodeCardShader->setFloat("u_GlowRadius", glowRadius);
+    m_NodeCardShader->setVec4(
+        "u_SocketGlowColor",
+        socketGlowColor.red,
+        socketGlowColor.green,
+        socketGlowColor.blue,
+        socketGlowColor.alpha);
+    m_NodeCardShader->setFloat("u_SocketGlowRadius", socketGlowRadius);
+    m_NodeCardShader->setFloat("u_Elevation", elevation);
+
+    glBindVertexArray(m_NodeCardVertexArray);
+    glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
 }
 
 void Application::drawNodeText(
@@ -1727,21 +2320,40 @@ void Application::drawNodeText(
                          (layout.card.width -
                           m_RobotoMonoValueTextRenderer->measureWidth(value)) /
                              2.0f;
+    const float valueY = layout.card.y + (layout.card.height + 32.0f) / 2.0f;
     const float pointerLabelX = layout.outputSocket.centerX -
                                 m_RobotoMonoPointerTextRenderer->measureWidth(nextLabel) / 2.0f;
+    const float pointerLabelY = layout.outputSocket.centerY + 7.0f;
 
+    // Subtle embossed drop shadows lift typography off the 3D card surface
+    m_RobotoMonoValueTextRenderer->draw(
+        value,
+        valueX + 2.0f,
+        valueY + 3.0f,
+        0.02f,
+        0.04f,
+        0.08f,
+        0.42f);
     m_RobotoMonoValueTextRenderer->draw(
         value,
         valueX,
-        layout.card.y + (layout.card.height + 32.0f) / 2.0f,
+        valueY,
         m_Theme->nodeCard.text.red,
         m_Theme->nodeCard.text.green,
         m_Theme->nodeCard.text.blue,
         m_Theme->nodeCard.text.alpha);
     m_RobotoMonoPointerTextRenderer->draw(
         nextLabel,
+        pointerLabelX + 1.5f,
+        pointerLabelY + 2.0f,
+        0.02f,
+        0.04f,
+        0.08f,
+        0.36f);
+    m_RobotoMonoPointerTextRenderer->draw(
+        nextLabel,
         pointerLabelX,
-        layout.outputSocket.centerY + 7.0f,
+        pointerLabelY,
         m_Theme->nodeCard.text.red,
         m_Theme->nodeCard.text.green,
         m_Theme->nodeCard.text.blue,
@@ -1913,129 +2525,6 @@ void Application::drawNullEndpoint(const view::NodeViewState& node) const {
         m_Theme->pointer.label.alpha);
 }
 
-void Application::drawNodeSilhouette(
-    const render::NodeLayout& layout,
-    float glowExpansion,
-    const Color& fillColor) const {
-    const render::Rectangle expandedCard{
-        .x = layout.card.x - glowExpansion,
-        .y = layout.card.y - glowExpansion,
-        .width = layout.card.width + (2.0f * glowExpansion),
-        .height = layout.card.height + (2.0f * glowExpansion),
-    };
-    const render::Circle dockCutout{
-        .centerX = layout.referenceDock.centerX,
-        .centerY = layout.referenceDock.centerY,
-        .radius = std::max(0.0f, layout.referenceDock.radius - glowExpansion),
-    };
-
-    drawRectangleWithCircularCutout(expandedCard, dockCutout, fillColor);
-    drawCircle(
-        layout.outputSocket.centerX,
-        layout.outputSocket.centerY,
-        layout.outputSocket.radius + glowExpansion,
-        fillColor);
-}
-
-void Application::drawRectangleWithCircularCutout(
-    const render::Rectangle& rectangle,
-    const render::Circle& cutout,
-    const Color& color) const {
-    std::vector<float> vertices;
-    vertices.reserve((CIRCLE_SEGMENTS * 12) + 24);
-    const float rectangleLeft = rectangle.x;
-    const float rectangleRight = rectangle.x + rectangle.width;
-    const float rectangleTop = rectangle.y;
-    const float rectangleBottom = rectangle.y + rectangle.height;
-    const float cutoutTop = cutout.centerY - cutout.radius;
-    const float cutoutBottom = cutout.centerY + cutout.radius;
-
-    const auto appendRectangle = [&vertices](float left, float top, float right, float bottom) {
-        vertices.insert(
-            vertices.end(),
-            {
-                toNormalizedDeviceX(left), toNormalizedDeviceY(top),
-                toNormalizedDeviceX(right), toNormalizedDeviceY(top),
-                toNormalizedDeviceX(right), toNormalizedDeviceY(bottom),
-                toNormalizedDeviceX(left), toNormalizedDeviceY(top),
-                toNormalizedDeviceX(right), toNormalizedDeviceY(bottom),
-                toNormalizedDeviceX(left), toNormalizedDeviceY(bottom),
-            });
-    };
-    const auto appendQuadrilateral = [&vertices](
-                                        float firstLeft,
-                                        float firstRight,
-                                        float firstY,
-                                        float secondLeft,
-                                        float secondRight,
-                                        float secondY) {
-        vertices.insert(
-            vertices.end(),
-            {
-                toNormalizedDeviceX(firstLeft), toNormalizedDeviceY(firstY),
-                toNormalizedDeviceX(firstRight), toNormalizedDeviceY(firstY),
-                toNormalizedDeviceX(secondRight), toNormalizedDeviceY(secondY),
-                toNormalizedDeviceX(firstLeft), toNormalizedDeviceY(firstY),
-                toNormalizedDeviceX(secondRight), toNormalizedDeviceY(secondY),
-                toNormalizedDeviceX(secondLeft), toNormalizedDeviceY(secondY),
-            });
-    };
-
-    if (rectangleTop < cutoutTop) {
-        appendRectangle(rectangleLeft, rectangleTop, rectangleRight, std::min(rectangleBottom, cutoutTop));
-    }
-    if (rectangleBottom > cutoutBottom) {
-        appendRectangle(rectangleLeft, std::max(rectangleTop, cutoutBottom), rectangleRight, rectangleBottom);
-    }
-
-    const float cutoutVisibleTop = std::max(rectangleTop, cutoutTop);
-    const float cutoutVisibleBottom = std::min(rectangleBottom, cutoutBottom);
-    if (cutoutVisibleTop < cutoutVisibleBottom) {
-        for (int segment = 0; segment < CIRCLE_SEGMENTS; ++segment) {
-            const float startY = cutoutVisibleTop +
-                                 (cutoutVisibleBottom - cutoutVisibleTop) * segment / CIRCLE_SEGMENTS;
-            const float endY = cutoutVisibleTop +
-                               (cutoutVisibleBottom - cutoutVisibleTop) * (segment + 1) / CIRCLE_SEGMENTS;
-            const float startDistanceY = startY - cutout.centerY;
-            const float endDistanceY = endY - cutout.centerY;
-            const float startHalfWidth = std::sqrt(std::max(
-                0.0f,
-                (cutout.radius * cutout.radius) - (startDistanceY * startDistanceY)));
-            const float endHalfWidth = std::sqrt(std::max(
-                0.0f,
-                (cutout.radius * cutout.radius) - (endDistanceY * endDistanceY)));
-
-            appendQuadrilateral(
-                rectangleLeft,
-                cutout.centerX - startHalfWidth,
-                startY,
-                rectangleLeft,
-                cutout.centerX - endHalfWidth,
-                endY);
-            appendQuadrilateral(
-                cutout.centerX + startHalfWidth,
-                rectangleRight,
-                startY,
-                cutout.centerX + endHalfWidth,
-                rectangleRight,
-                endY);
-        }
-    }
-
-    m_ColorShader->use();
-    m_ColorShader->setColor(color.red, color.green, color.blue, color.alpha);
-    glBindVertexArray(m_RectangleVertexArray);
-    glBindBuffer(GL_ARRAY_BUFFER, m_RectangleVertexBuffer);
-    glBufferData(
-        GL_ARRAY_BUFFER,
-        static_cast<GLsizeiptr>(vertices.size() * sizeof(float)),
-        vertices.data(),
-        GL_DYNAMIC_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size() / 2));
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glBindVertexArray(0);
-}
-
 void Application::drawCircle(float centerX, float centerY, float radius, const Color& color) const {
     std::vector<float> vertices;
     vertices.reserve((CIRCLE_SEGMENTS + 2) * 2);
@@ -2060,6 +2549,60 @@ void Application::drawCircle(float centerX, float centerY, float radius, const C
         vertices.data(),
         GL_DYNAMIC_DRAW);
     glDrawArrays(GL_TRIANGLE_FAN, 0, static_cast<GLsizei>(vertices.size() / 2));
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
+}
+
+void Application::drawWoodPanel(
+    const render::Rectangle& rectangle,
+    const Color& baseColor,
+    float grainStrength,
+    float plankCount,
+    float seed,
+    float cornerRadius,
+    float bevelWidth,
+    float innerShadow,
+    float dropShadow,
+    bool verticalGrain) const {
+    const float padLeft = dropShadow > 0.001f ? 14.0f : 2.0f;
+    const float padTop = dropShadow > 0.001f ? 10.0f : 2.0f;
+    const float padRight = dropShadow > 0.001f ? 28.0f : 2.0f;
+    const float padBottom = dropShadow > 0.001f ? 32.0f : 2.0f;
+
+    const float left = rectangle.x - padLeft;
+    const float top = rectangle.y - padTop;
+    const float right = rectangle.x + rectangle.width + padRight;
+    const float bottom = rectangle.y + rectangle.height + padBottom;
+
+    const float vertices[] = {
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(top), right, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(bottom), left, bottom,
+    };
+
+    m_WoodShader->use();
+    m_WoodShader->setVec4("u_Rect", rectangle.x, rectangle.y, rectangle.width, rectangle.height);
+    m_WoodShader->setVec4(
+        "u_BaseColor",
+        baseColor.red,
+        baseColor.green,
+        baseColor.blue,
+        baseColor.alpha);
+    m_WoodShader->setVec4("u_WoodParams", grainStrength, plankCount, seed, cornerRadius);
+    m_WoodShader->setVec4(
+        "u_LightingParams",
+        bevelWidth,
+        innerShadow,
+        dropShadow,
+        verticalGrain ? 1.0f : 0.0f);
+
+    glBindVertexArray(m_NodeCardVertexArray);
+    glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 }
@@ -2193,6 +2736,51 @@ bool Application::isCodeDrawerFaceHovered() const {
     return true;
 }
 
+render::Rectangle Application::hintDrawerFaceRect() const {
+    const float t = std::clamp(m_HintDrawerOpenAmount, 0.0f, 1.0f);
+    const float eased = t * t * (3.0f - 2.0f * t);
+    return {
+        HINT_DRAWER_X,
+        DRAWER_Y + (HINT_DRAWER_TRAY_HEIGHT * eased),
+        HINT_DRAWER_WIDTH,
+        DRAWER_HEIGHT,
+    };
+}
+
+render::Rectangle Application::hintDrawerBoundsRect() const {
+    const render::Rectangle face = hintDrawerFaceRect();
+    return {
+        HINT_DRAWER_X - 6.0f,
+        DRAWER_Y - 6.0f,
+        HINT_DRAWER_WIDTH + 12.0f,
+        (face.y - DRAWER_Y) + DRAWER_HEIGHT + 12.0f,
+    };
+}
+
+bool Application::isPointBlockedByOpenHintDrawer(float x, float y) const {
+    return m_HintDrawerOpenAmount > 0.05f &&
+           isPointInsideRectangle(hintDrawerBoundsRect(), x, y);
+}
+
+bool Application::isPointBlockedByOpenDrawer(float x, float y) const {
+    return isPointBlockedByOpenCodeDrawer(x, y) || isPointBlockedByOpenHintDrawer(x, y);
+}
+
+bool Application::isHintDrawerFaceHovered() const {
+    if (!Input::isMouseInsideCanvas() || m_DragState) {
+        return false;
+    }
+    const glm::vec2 mouse = Input::getMousePosition();
+    if (!isPointInsideRectangle(hintDrawerFaceRect(), mouse.x, mouse.y)) {
+        return false;
+    }
+    if (m_HintDrawerOpenAmount <= 0.05f && m_HeldTool == HeldTool::None &&
+        findTopmostCard(mouse.x, mouse.y).has_value()) {
+        return false;
+    }
+    return true;
+}
+
 std::optional<Application::HeldTool> Application::toolAt(float x, float y) const {
     if (isPointInsideRectangle(TAPE_TOOL_SLOT, x, y)) {
         return HeldTool::Tape;
@@ -2243,7 +2831,7 @@ bool Application::isInitButtonHovered() const {
 }
 
 bool Application::isRubbishBinDropTarget() const {
-    if (!m_DragState || m_HeldTool != HeldTool::None) {
+    if (!m_DragState || m_HeldTool != HeldTool::None || m_HintDrawerOpenAmount > 0.05f) {
         return false;
     }
 
@@ -2261,7 +2849,7 @@ bool Application::isKeyTargetHovered() const {
     }
 
     const glm::vec2 mouse = Input::getMousePosition();
-    return isPointInsideRectangle(HINT_DRAWER_KEY_TARGET, mouse.x, mouse.y);
+    return isPointInsideRectangle(hintDrawerFaceRect(), mouse.x, mouse.y);
 }
 
 std::optional<Application::NodeReference> Application::findScissorsTarget(float x, float y) const {
@@ -2493,10 +3081,42 @@ void Application::spawnNodeAtClamp(ClampTarget target) {
 
 void Application::toggleDeck(const NodeReference& lead) {
     if (const std::optional<std::size_t> index = deckIndexForLead(lead)) {
+        struct UnfoldStep {
+            NodeReference node;
+            float startX;
+            float startY;
+            float targetX;
+            float targetY;
+        };
+        std::vector<UnfoldStep> steps;
+        {
+            const DeckState& deck = m_Decks.at(*index);
+            steps.reserve(deck.members.size());
+            for (const DeckMember& member : deck.members) {
+                const view::NodeViewState& visual =
+                    findNodeVisual(deck.lead.example->nodes, member.id);
+                steps.push_back(
+                    {
+                        .node = {.example = deck.lead.example, .id = member.id},
+                        .startX = visual.x,
+                        .startY = visual.y,
+                        .targetX = member.originalX,
+                        .targetY = member.originalY,
+                    });
+            }
+        }
         const std::string leadExpr = pointerExpressionForNode(lead, true, true);
         expandDeck(*index);
         recordCode("// [UNCLIP] unfolded deck after " + leadExpr, CodeEntryKind::Comment);
         saveSandbox();
+        for (const UnfoldStep& step : steps) {
+            enqueueNodeAnimation(
+                step.node,
+                step.startX,
+                step.startY,
+                step.targetX,
+                step.targetY);
+        }
         return;
     }
     if (isDeckMember(lead)) {
@@ -2529,12 +3149,24 @@ void Application::toggleDeck(const NodeReference& lead) {
     const std::size_t foldedCount = deck.members.size();
     const std::string leadExpr = pointerExpressionForNode(lead, true, true);
     m_Decks.push_back(std::move(deck));
-    applyDeckLayout(m_Decks.back());
+    const DeckState& createdDeck = m_Decks.back();
+    applyDeckLayout(createdDeck);
     recordCode(
         "// [CLIP] folded " + std::to_string(foldedCount) +
             (foldedCount == 1 ? " node after " : " nodes after ") + leadExpr,
         CodeEntryKind::Comment);
     saveSandbox();
+
+    for (const DeckMember& member : createdDeck.members) {
+        const view::NodeViewState& visual =
+            findNodeVisual(createdDeck.lead.example->nodes, member.id);
+        enqueueNodeAnimation(
+            {.example = createdDeck.lead.example, .id = member.id},
+            member.originalX,
+            member.originalY,
+            visual.x,
+            visual.y);
+    }
 }
 
 void Application::expandDeck(std::size_t index) {
@@ -2663,6 +3295,19 @@ bool Application::isNodeSelected(const ListExample& example, model::NodeId id) c
     return m_SelectedNode && m_SelectedNode->example == &example && m_SelectedNode->id == id;
 }
 
+bool Application::isNodeDragged(const ListExample& example, model::NodeId id) const {
+    if (!m_DragState || m_DragState->node.example != &example) {
+        return false;
+    }
+    if (m_DragState->node.id == id) {
+        return true;
+    }
+    return std::any_of(
+        m_DragState->downstreamNodes.begin(),
+        m_DragState->downstreamNodes.end(),
+        [id](const DraggedNode& candidate) { return candidate.id == id; });
+}
+
 render::NodeLayout Application::layoutFor(const view::NodeViewState& node) {
     return render::makeNodeLayout(node.x, node.y);
 }
@@ -2696,6 +3341,8 @@ void Application::loadSandbox(const std::filesystem::path& path) {
 void Application::resetSandbox() {
     loadSandbox(INITIAL_SANDBOX_PATH);
     m_CodeLog.clear();
+    m_HintDrawer.reset();
+    m_HintLockedFeedbackRemaining = 0.0f;
     recordCode("// Sandbox reset to initial list", CodeEntryKind::Comment);
     saveSandbox();
 }
@@ -2724,6 +3371,7 @@ void Application::applySandboxState(const SandboxState& state) {
     m_TempAdvanceFeedback = AdvanceFeedback::None;
     m_CurrAdvanceFeedbackRemaining = 0.0f;
     m_TempAdvanceFeedbackRemaining = 0.0f;
+    m_RubbishBinOpenAmount = 0.0f;
 
     std::unordered_map<std::uint32_t, model::NodeId> nodeIds;
     nodeIds.reserve(state.nodes.size());

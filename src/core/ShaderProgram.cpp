@@ -1,3 +1,21 @@
+/*
+ * LinkedListGame - A Random Linked List Game
+ * Copyright (C) 2026 Zi Ye
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
 #include "core/ShaderProgram.hpp"
 
 #include <fstream>
@@ -96,6 +114,21 @@ void ShaderProgram::use() const {
 void ShaderProgram::setColor(float red, float green, float blue, float alpha) const {
     const GLint colorLocation = glGetUniformLocation(m_Program, "u_Color");
     glUniform4f(colorLocation, red, green, blue, alpha);
+}
+
+void ShaderProgram::setFloat(const char* name, float value) const {
+    const GLint location = glGetUniformLocation(m_Program, name);
+    glUniform1f(location, value);
+}
+
+void ShaderProgram::setVec3(const char* name, float x, float y, float z) const {
+    const GLint location = glGetUniformLocation(m_Program, name);
+    glUniform3f(location, x, y, z);
+}
+
+void ShaderProgram::setVec4(const char* name, float x, float y, float z, float w) const {
+    const GLint location = glGetUniformLocation(m_Program, name);
+    glUniform4f(location, x, y, z, w);
 }
 
 void ShaderProgram::setInteger(const char* name, int value) const {

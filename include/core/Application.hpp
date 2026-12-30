@@ -1,6 +1,25 @@
+/*
+ * LinkedListGame - A Random Linked List Game
+ * Copyright (C) 2026 Zi Ye
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
 #pragma once
 
 #include "core/CodeLog.hpp"
+#include "core/HintDrawerState.hpp"
 #include "core/ShaderProgram.hpp"
 #include "core/SandboxState.hpp"
 #include "core/TextRenderer.hpp"
@@ -142,6 +161,12 @@ private:
         const NodeReference& node,
         model::NodeId excludedId) const;
     void finishNodeAnimations();
+    void enqueueNodeAnimation(
+        const NodeReference& node,
+        float startX,
+        float startY,
+        float targetX,
+        float targetY);
     void raiseInDrawOrder(const NodeReference& node);
     void drawNodeCard(const ListExample& example, const view::NodeViewState& node) const;
     void drawNodeText(const ListExample& example, const view::NodeViewState& node) const;
@@ -158,14 +183,17 @@ private:
         float sizeScale) const;
     void drawNullEndpoint(const view::NodeViewState& node) const;
     void drawCircle(float centerX, float centerY, float radius, const Color& color) const;
-    void drawNodeSilhouette(
-        const render::NodeLayout& layout,
-        float glowExpansion,
-        const Color& fillColor) const;
-    void drawRectangleWithCircularCutout(
+    void drawWoodPanel(
         const render::Rectangle& rectangle,
-        const render::Circle& cutout,
-        const Color& color) const;
+        const Color& baseColor,
+        float grainStrength,
+        float plankCount,
+        float seed,
+        float cornerRadius,
+        float bevelWidth,
+        float innerShadow,
+        float dropShadow,
+        bool verticalGrain = false) const;
     void drawRectangle(const render::Rectangle& rectangle, const Color& color) const;
     void enableCanvasScissor(const render::Rectangle& rectangle) const;
     void recordCode(std::string line, CodeEntryKind kind = CodeEntryKind::Statement);
@@ -178,6 +206,11 @@ private:
     [[nodiscard]] render::Rectangle codeDrawerBoundsRect() const;
     [[nodiscard]] bool isPointBlockedByOpenCodeDrawer(float x, float y) const;
     [[nodiscard]] bool isCodeDrawerFaceHovered() const;
+    [[nodiscard]] render::Rectangle hintDrawerFaceRect() const;
+    [[nodiscard]] render::Rectangle hintDrawerBoundsRect() const;
+    [[nodiscard]] bool isPointBlockedByOpenHintDrawer(float x, float y) const;
+    [[nodiscard]] bool isPointBlockedByOpenDrawer(float x, float y) const;
+    [[nodiscard]] bool isHintDrawerFaceHovered() const;
     void bringToFront(const NodeReference& node);
     void attachDraggedNodeToClamp(
         std::optional<NodeReference>& attachedNode,
@@ -220,6 +253,7 @@ private:
     [[nodiscard]] std::optional<NodeReference> findTopmostCard(float x, float y) const;
     [[nodiscard]] bool isNodeHovered(const ListExample& example, model::NodeId id) const;
     [[nodiscard]] bool isNodeSelected(const ListExample& example, model::NodeId id) const;
+    [[nodiscard]] bool isNodeDragged(const ListExample& example, model::NodeId id) const;
     [[nodiscard]] static render::NodeLayout layoutFor(const view::NodeViewState& node);
     [[nodiscard]] view::NodeViewState& findNodeVisual(
         std::vector<view::NodeViewState>& nodes,
@@ -231,6 +265,10 @@ private:
     std::unique_ptr<Theme> m_Theme;
     std::unique_ptr<Window> m_Window;
     std::unique_ptr<ShaderProgram> m_ColorShader;
+    std::unique_ptr<ShaderProgram> m_NodeCardShader;
+    std::unique_ptr<ShaderProgram> m_WoodShader;
+    std::unique_ptr<ShaderProgram> m_RubbishBinShader;
+    std::unique_ptr<ShaderProgram> m_ScrollShader;
     std::unique_ptr<TextRenderer> m_RobotoMonoValueTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoMonoPointerTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoRegularTextRenderer;
@@ -264,9 +302,15 @@ private:
     bool m_CodeDrawerOpen = false;
     float m_CodeDrawerOpenAmount = 0.0f;
     CodeLog m_CodeLog;
+    HintDrawerState m_HintDrawer;
+    float m_HintDrawerOpenAmount = 0.0f;
+    float m_HintLockedFeedbackRemaining = 0.0f;
+    float m_RubbishBinOpenAmount = 0.0f;
     std::mt19937 m_RandomEngine{std::random_device{}()};
     unsigned int m_RectangleVertexArray = 0;
     unsigned int m_RectangleVertexBuffer = 0;
+    unsigned int m_NodeCardVertexArray = 0;
+    unsigned int m_NodeCardVertexBuffer = 0;
 };
 
 } // namespace game::core
