@@ -217,6 +217,9 @@ Application::Application(SplashScreen* splash) {
     m_NodeCardShader = std::make_unique<ShaderProgram>(
         "assets/shaders/node_card.vert",
         "assets/shaders/node_card.frag");
+    m_WoodShader = std::make_unique<ShaderProgram>(
+        "assets/shaders/wood.vert",
+        "assets/shaders/wood.frag");
 
     updateSplash("Loading fonts", 0.55f);
     m_RobotoMonoValueTextRenderer = std::make_unique<TextRenderer>(
@@ -832,17 +835,56 @@ void Application::drawWorkbench() const {
     constexpr float tableBorderWidth = 14.0f;
     const Theme& theme = *m_Theme;
 
-    drawRectangle(
+    drawWoodPanel(
         {WORKBENCH_X, WORKBENCH_Y, WORKBENCH_WIDTH, WORKBENCH_HEIGHT},
-        theme.workbench.border);
-    drawRectangle(
+        theme.workbench.border,
+        0.75f,
+        1.0f,
+        1.3f,
+        6.0f,
+        5.0f,
+        0.0f,
+        1.0f);
+    drawWoodPanel(
         {
             WORKBENCH_X + tableBorderWidth,
             WORKBENCH_Y + tableBorderWidth,
             WORKBENCH_WIDTH - (2.0f * tableBorderWidth),
             WORKBENCH_HEIGHT - (2.0f * tableBorderWidth),
         },
-        theme.workbench.surface);
+        theme.workbench.surface,
+        1.0f,
+        6.0f,
+        2.7f,
+        2.0f,
+        3.0f,
+        1.0f,
+        0.0f);
+
+    // Subtle brass corner joinery pegs on the outer wooden frame
+    const float pegOffset = tableBorderWidth * 0.5f;
+    const std::array<glm::vec2, 4> cornerPegs{
+        glm::vec2{WORKBENCH_X + pegOffset, WORKBENCH_Y + pegOffset},
+        glm::vec2{WORKBENCH_X + WORKBENCH_WIDTH - pegOffset, WORKBENCH_Y + pegOffset},
+        glm::vec2{WORKBENCH_X + pegOffset, WORKBENCH_Y + WORKBENCH_HEIGHT - pegOffset},
+        glm::vec2{
+            WORKBENCH_X + WORKBENCH_WIDTH - pegOffset,
+            WORKBENCH_Y + WORKBENCH_HEIGHT - pegOffset},
+    };
+    for (const glm::vec2& peg : cornerPegs) {
+        drawCircle(peg.x, peg.y, 4.2f, theme.workbench.drawers.frame);
+        drawCircle(peg.x - 0.5f, peg.y - 0.5f, 3.0f, theme.workbench.drawers.handle);
+    }
+
+    // Subtle engraved wood title highlight + dark lettering
+    m_RobotoRegularTextRenderer->draw(
+        "Pointer Workbench",
+        WORKBENCH_X + 33.5f,
+        WORKBENCH_Y + 46.5f,
+        0.96f,
+        0.86f,
+        0.70f,
+        0.34f);
     m_RobotoRegularTextRenderer->draw(
         "Pointer Workbench",
         WORKBENCH_X + 32.0f,
@@ -890,15 +932,33 @@ void Application::drawWorkbench() const {
 void Application::drawToolbox() const {
     const Theme::Workbench::Toolbox& toolbox = m_Theme->workbench.toolbox;
 
-    drawRectangle({TOOLBOX_X, TOOLBOX_Y, TOOLBOX_WIDTH, TOOLBOX_HEIGHT}, toolbox.border);
-    drawRectangle(
+    drawWoodPanel(
+        {TOOLBOX_X, TOOLBOX_Y, TOOLBOX_WIDTH, TOOLBOX_HEIGHT},
+        toolbox.border,
+        0.70f,
+        1.0f,
+        4.1f,
+        5.0f,
+        4.0f,
+        0.0f,
+        0.85f,
+        true);
+    drawWoodPanel(
         {
             TOOLBOX_X + 10.0f,
             TOOLBOX_Y + 10.0f,
             TOOLBOX_WIDTH - 20.0f,
             TOOLBOX_HEIGHT - 20.0f,
         },
-        toolbox.surface);
+        toolbox.surface,
+        0.85f,
+        1.0f,
+        5.9f,
+        2.0f,
+        2.5f,
+        0.85f,
+        0.0f,
+        true);
     m_RobotoMonoPointerTextRenderer->draw(
         "TOOLBOX",
         TOOLBOX_X + 36.0f,
@@ -1243,20 +1303,34 @@ void Application::drawHintDrawer() const {
     const float trayHeight = face.y - DRAWER_Y;
 
     // Outer wooden drawer frame covering both the pulled-out tray and front face
-    drawRectangle(
+    drawWoodPanel(
         {
             HINT_DRAWER_X - 6.0f,
             DRAWER_Y - 6.0f,
             HINT_DRAWER_WIDTH + 12.0f,
             trayHeight + DRAWER_HEIGHT + 12.0f,
         },
-        drawers.frame);
+        drawers.frame,
+        0.65f,
+        1.0f,
+        7.4f,
+        4.0f,
+        3.0f,
+        0.0f,
+        0.75f);
 
     if (trayHeight > 2.0f) {
         // Wooden tray interior behind the hint panel (matching the Code Drawer interior)
-        drawRectangle(
+        drawWoodPanel(
             {HINT_DRAWER_X, DRAWER_Y, HINT_DRAWER_WIDTH, trayHeight},
-            drawers.face);
+            drawers.face,
+            0.85f,
+            1.0f,
+            8.2f,
+            0.0f,
+            2.0f,
+            0.55f,
+            0.0f);
 
         const render::Rectangle panelRect{
             HINT_DRAWER_X + 12.0f,
@@ -1395,7 +1469,7 @@ void Application::drawHintDrawer() const {
     const bool lockedFeedbackActive = m_HintLockedFeedbackRemaining > 0.0f;
     const bool highlightHandle = keyHovered || (m_HintDrawer.open() && faceHovered);
 
-    drawRectangle(face, drawers.face);
+    drawWoodPanel(face, drawers.face, 0.90f, 1.0f, 9.1f, 2.0f, 4.0f, 0.0f, 0.0f);
     const float centerX = face.x + (face.width / 2.0f);
     const render::Rectangle handle{
         centerX - 45.0f,
@@ -1469,20 +1543,34 @@ void Application::drawCodeDrawer() const {
     const float trayHeight = face.y - DRAWER_Y;
 
     // Outer wooden drawer frame covering both the pulled-out tray and front face
-    drawRectangle(
+    drawWoodPanel(
         {
             CODE_DRAWER_X - 6.0f,
             DRAWER_Y - 6.0f,
             CODE_DRAWER_WIDTH + 12.0f,
             trayHeight + DRAWER_HEIGHT + 12.0f,
         },
-        drawers.frame);
+        drawers.frame,
+        0.65f,
+        1.0f,
+        11.2f,
+        4.0f,
+        3.0f,
+        0.0f,
+        0.75f);
 
     if (trayHeight > 2.0f) {
         // Wooden tray interior behind the code panel
-        drawRectangle(
+        drawWoodPanel(
             {CODE_DRAWER_X, DRAWER_Y, CODE_DRAWER_WIDTH, trayHeight},
-            drawers.face);
+            drawers.face,
+            0.85f,
+            1.0f,
+            12.5f,
+            0.0f,
+            2.0f,
+            0.55f,
+            0.0f);
 
         const render::Rectangle panelRect{
             CODE_DRAWER_X + 12.0f,
@@ -1630,7 +1718,7 @@ void Application::drawCodeDrawer() const {
 
     // Drawer front face & handle (slides downward as the drawer opens)
     const bool faceHovered = isCodeDrawerFaceHovered();
-    drawRectangle(face, drawers.face);
+    drawWoodPanel(face, drawers.face, 0.90f, 1.0f, 13.8f, 2.0f, 4.0f, 0.0f, 0.0f);
     const render::Rectangle handle{
         face.x + (face.width / 2.0f) - 70.0f,
         face.y + 20.0f,
@@ -2336,6 +2424,60 @@ void Application::drawCircle(float centerX, float centerY, float radius, const C
         vertices.data(),
         GL_DYNAMIC_DRAW);
     glDrawArrays(GL_TRIANGLE_FAN, 0, static_cast<GLsizei>(vertices.size() / 2));
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
+}
+
+void Application::drawWoodPanel(
+    const render::Rectangle& rectangle,
+    const Color& baseColor,
+    float grainStrength,
+    float plankCount,
+    float seed,
+    float cornerRadius,
+    float bevelWidth,
+    float innerShadow,
+    float dropShadow,
+    bool verticalGrain) const {
+    const float padLeft = dropShadow > 0.001f ? 14.0f : 2.0f;
+    const float padTop = dropShadow > 0.001f ? 10.0f : 2.0f;
+    const float padRight = dropShadow > 0.001f ? 28.0f : 2.0f;
+    const float padBottom = dropShadow > 0.001f ? 32.0f : 2.0f;
+
+    const float left = rectangle.x - padLeft;
+    const float top = rectangle.y - padTop;
+    const float right = rectangle.x + rectangle.width + padRight;
+    const float bottom = rectangle.y + rectangle.height + padBottom;
+
+    const float vertices[] = {
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(top), right, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(bottom), left, bottom,
+    };
+
+    m_WoodShader->use();
+    m_WoodShader->setVec4("u_Rect", rectangle.x, rectangle.y, rectangle.width, rectangle.height);
+    m_WoodShader->setVec4(
+        "u_BaseColor",
+        baseColor.red,
+        baseColor.green,
+        baseColor.blue,
+        baseColor.alpha);
+    m_WoodShader->setVec4("u_WoodParams", grainStrength, plankCount, seed, cornerRadius);
+    m_WoodShader->setVec4(
+        "u_LightingParams",
+        bevelWidth,
+        innerShadow,
+        dropShadow,
+        verticalGrain ? 1.0f : 0.0f);
+
+    glBindVertexArray(m_NodeCardVertexArray);
+    glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 }

@@ -183,6 +183,17 @@ private:
         float sizeScale) const;
     void drawNullEndpoint(const view::NodeViewState& node) const;
     void drawCircle(float centerX, float centerY, float radius, const Color& color) const;
+    void drawWoodPanel(
+        const render::Rectangle& rectangle,
+        const Color& baseColor,
+        float grainStrength,
+        float plankCount,
+        float seed,
+        float cornerRadius,
+        float bevelWidth,
+        float innerShadow,
+        float dropShadow,
+        bool verticalGrain = false) const;
     void drawRectangle(const render::Rectangle& rectangle, const Color& color) const;
     void enableCanvasScissor(const render::Rectangle& rectangle) const;
     void recordCode(std::string line, CodeEntryKind kind = CodeEntryKind::Statement);
@@ -255,6 +266,7 @@ private:
     std::unique_ptr<Window> m_Window;
     std::unique_ptr<ShaderProgram> m_ColorShader;
     std::unique_ptr<ShaderProgram> m_NodeCardShader;
+    std::unique_ptr<ShaderProgram> m_WoodShader;
     std::unique_ptr<TextRenderer> m_RobotoMonoValueTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoMonoPointerTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoRegularTextRenderer;
