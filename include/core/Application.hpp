@@ -268,6 +268,7 @@ private:
     std::unique_ptr<ShaderProgram> m_NodeCardShader;
     std::unique_ptr<ShaderProgram> m_WoodShader;
     std::unique_ptr<ShaderProgram> m_RubbishBinShader;
+    std::unique_ptr<ShaderProgram> m_ScrollShader;
     std::unique_ptr<TextRenderer> m_RobotoMonoValueTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoMonoPointerTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoRegularTextRenderer;

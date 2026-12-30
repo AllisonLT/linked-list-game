@@ -223,6 +223,9 @@ Application::Application(SplashScreen* splash) {
     m_RubbishBinShader = std::make_unique<ShaderProgram>(
         "assets/shaders/rubbish_bin.vert",
         "assets/shaders/rubbish_bin.frag");
+    m_ScrollShader = std::make_unique<ShaderProgram>(
+        "assets/shaders/scroll.vert",
+        "assets/shaders/scroll.frag");
 
     updateSplash("Loading fonts", 0.55f);
     m_RobotoMonoValueTextRenderer = std::make_unique<TextRenderer>(
@@ -1234,17 +1237,62 @@ void Application::drawTemplateScroll() const {
         350.0f,
         390.0f,
     };
+    const Theme::Workbench::TemplateScroll& scrollTheme = m_Theme->workbench.templateScroll;
+    const Color& sealColor = m_Theme->workbench.toolbox.error;
 
-    drawRectangle(
-        {scroll.x + 9.0f, scroll.y + 10.0f, scroll.width, scroll.height},
-        m_Theme->workbench.templateScroll.shadow);
-    drawRectangle(scroll, m_Theme->workbench.templateScroll.paper);
-    drawRectangle(
-        {scroll.x - 8.0f, scroll.y - 10.0f, scroll.width + 16.0f, 20.0f},
-        m_Theme->workbench.templateScroll.roll);
-    drawRectangle(
-        {scroll.x - 8.0f, scroll.y + scroll.height - 10.0f, scroll.width + 16.0f, 20.0f},
-        m_Theme->workbench.templateScroll.roll);
+    const float left = scroll.x - 32.0f;
+    const float top = scroll.y - 24.0f;
+    const float right = scroll.x + scroll.width + 46.0f;
+    const float bottom = scroll.y + scroll.height + 38.0f;
+
+    const float vertices[] = {
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(top), right, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(bottom), left, bottom,
+    };
+
+    m_ScrollShader->use();
+    m_ScrollShader->setVec4("u_ScrollRect", scroll.x, scroll.y, scroll.width, scroll.height);
+    m_ScrollShader->setVec4(
+        "u_PaperColor",
+        scrollTheme.paper.red,
+        scrollTheme.paper.green,
+        scrollTheme.paper.blue,
+        scrollTheme.paper.alpha);
+    m_ScrollShader->setVec4(
+        "u_RollColor",
+        scrollTheme.roll.red,
+        scrollTheme.roll.green,
+        scrollTheme.roll.blue,
+        scrollTheme.roll.alpha);
+    m_ScrollShader->setVec4(
+        "u_ShadowColor",
+        scrollTheme.shadow.red,
+        scrollTheme.shadow.green,
+        scrollTheme.shadow.blue,
+        scrollTheme.shadow.alpha);
+    m_ScrollShader->setVec4(
+        "u_InkColor",
+        scrollTheme.text.red,
+        scrollTheme.text.green,
+        scrollTheme.text.blue,
+        scrollTheme.text.alpha);
+    m_ScrollShader->setVec4(
+        "u_SealColor",
+        sealColor.red,
+        sealColor.green,
+        sealColor.blue,
+        sealColor.alpha);
+
+    glBindVertexArray(m_NodeCardVertexArray);
+    glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
 
     constexpr std::array<std::string_view, 5> placeholderLines{
         "// placeholder",
@@ -1256,16 +1304,32 @@ void Application::drawTemplateScroll() const {
     constexpr float textX = scroll.x + 28.0f;
     constexpr float textY = scroll.y + 70.0f;
     constexpr float lineHeight = 42.0f;
-    const Color& textColor = m_Theme->workbench.templateScroll.text;
+    const Color& textColor = scrollTheme.text;
+    const Color mutedInk{
+        .red = textColor.red + (scrollTheme.roll.red - textColor.red) * 0.42f,
+        .green = textColor.green + (scrollTheme.roll.green - textColor.green) * 0.42f,
+        .blue = textColor.blue + (scrollTheme.roll.blue - textColor.blue) * 0.42f,
+        .alpha = textColor.alpha,
+    };
     for (std::size_t line = 0; line < placeholderLines.size(); ++line) {
+        const float y = textY + static_cast<float>(line) * lineHeight;
+        const Color& ink = line == 0 ? mutedInk : textColor;
+        m_RobotoMonoPointerTextRenderer->draw(
+            placeholderLines[line],
+            textX + 0.8f,
+            y + 1.0f,
+            1.0f,
+            0.98f,
+            0.92f,
+            0.38f);
         m_RobotoMonoPointerTextRenderer->draw(
             placeholderLines[line],
             textX,
-            textY + static_cast<float>(line) * lineHeight,
-            textColor.red,
-            textColor.green,
-            textColor.blue,
-            textColor.alpha);
+            y,
+            ink.red,
+            ink.green,
+            ink.blue,
+            ink.alpha);
     }
 }
 
