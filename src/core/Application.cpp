@@ -220,6 +220,9 @@ Application::Application(SplashScreen* splash) {
     m_WoodShader = std::make_unique<ShaderProgram>(
         "assets/shaders/wood.vert",
         "assets/shaders/wood.frag");
+    m_RubbishBinShader = std::make_unique<ShaderProgram>(
+        "assets/shaders/rubbish_bin.vert",
+        "assets/shaders/rubbish_bin.frag");
 
     updateSplash("Loading fonts", 0.55f);
     m_RobotoMonoValueTextRenderer = std::make_unique<TextRenderer>(
@@ -328,6 +331,16 @@ void Application::update(float deltaTime) {
 
     if (m_HintLockedFeedbackRemaining > 0.0f) {
         m_HintLockedFeedbackRemaining = std::max(0.0f, m_HintLockedFeedbackRemaining - deltaTime);
+    }
+
+    constexpr float binLidAnimationSpeed = 8.5f;
+    const float binLidTarget = isRubbishBinDropTarget() ? 1.0f : 0.0f;
+    if (m_RubbishBinOpenAmount < binLidTarget) {
+        m_RubbishBinOpenAmount =
+            std::min(binLidTarget, m_RubbishBinOpenAmount + deltaTime * binLidAnimationSpeed);
+    } else if (m_RubbishBinOpenAmount > binLidTarget) {
+        m_RubbishBinOpenAmount =
+            std::max(binLidTarget, m_RubbishBinOpenAmount - deltaTime * binLidAnimationSpeed);
     }
 
     if (!m_NodeAnimations.empty()) {
@@ -1257,43 +1270,91 @@ void Application::drawTemplateScroll() const {
 }
 
 void Application::drawRubbishBin() const {
-    if (isRubbishBinDropTarget()) {
-        drawRectangle(
-            {
-                RUBBISH_BIN_DROP_AREA.x - 8.0f,
-                RUBBISH_BIN_DROP_AREA.y - 8.0f,
-                RUBBISH_BIN_DROP_AREA.width + 16.0f,
-                RUBBISH_BIN_DROP_AREA.height + 16.0f,
-            },
-            m_Theme->workbench.toolbox.errorGlow);
-    }
-    drawRectangle(
-        {RUBBISH_BIN_X - 12.0f, RUBBISH_BIN_Y, RUBBISH_BIN_WIDTH + 24.0f, 18.0f},
-        m_Theme->workbench.rubbishBin.lid);
-    drawRectangle(
-        {RUBBISH_BIN_X, RUBBISH_BIN_Y + 18.0f, RUBBISH_BIN_WIDTH, RUBBISH_BIN_HEIGHT},
-        m_Theme->workbench.rubbishBin.body);
-    drawRectangle(
-        {RUBBISH_BIN_X + 36.0f, RUBBISH_BIN_Y - 12.0f, RUBBISH_BIN_WIDTH - 72.0f, 12.0f},
-        m_Theme->workbench.rubbishBin.lid);
-    drawRectangle(
-        {RUBBISH_BIN_X + 40.0f, RUBBISH_BIN_Y + 38.0f, 10.0f, RUBBISH_BIN_HEIGHT - 38.0f},
-        m_Theme->workbench.rubbishBin.detail);
-    drawRectangle(
-        {RUBBISH_BIN_X + 70.0f, RUBBISH_BIN_Y + 38.0f, 10.0f, RUBBISH_BIN_HEIGHT - 38.0f},
-        m_Theme->workbench.rubbishBin.detail);
-    drawRectangle(
-        {RUBBISH_BIN_X + 100.0f, RUBBISH_BIN_Y + 38.0f, 10.0f, RUBBISH_BIN_HEIGHT - 38.0f},
-        m_Theme->workbench.rubbishBin.detail);
+    const Theme::Workbench::RubbishBin& bin = m_Theme->workbench.rubbishBin;
+    const Theme::Workbench::Toolbox& toolbox = m_Theme->workbench.toolbox;
+
+    const float t = std::clamp(m_RubbishBinOpenAmount, 0.0f, 1.0f);
+    const float easedOpen = t * t * (3.0f - 2.0f * t);
+
+    const float left = RUBBISH_BIN_X - 52.0f;
+    const float top = RUBBISH_BIN_Y - 62.0f;
+    const float right = RUBBISH_BIN_X + RUBBISH_BIN_WIDTH + 56.0f;
+    const float bottom = RUBBISH_BIN_Y + RUBBISH_BIN_HEIGHT + 58.0f;
+
+    const float vertices[] = {
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(top), right, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+        toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+        toNormalizedDeviceX(left), toNormalizedDeviceY(bottom), left, bottom,
+    };
+
+    m_RubbishBinShader->use();
+    m_RubbishBinShader->setVec4(
+        "u_BinRect",
+        RUBBISH_BIN_X,
+        RUBBISH_BIN_Y + 18.0f,
+        RUBBISH_BIN_WIDTH,
+        RUBBISH_BIN_HEIGHT);
+    m_RubbishBinShader->setVec4(
+        "u_BodyColor",
+        bin.body.red,
+        bin.body.green,
+        bin.body.blue,
+        bin.body.alpha);
+    m_RubbishBinShader->setVec4(
+        "u_LidColor",
+        bin.lid.red,
+        bin.lid.green,
+        bin.lid.blue,
+        bin.lid.alpha);
+    m_RubbishBinShader->setVec4(
+        "u_DetailColor",
+        bin.detail.red,
+        bin.detail.green,
+        bin.detail.blue,
+        bin.detail.alpha);
+    m_RubbishBinShader->setVec4(
+        "u_GlowColor",
+        toolbox.errorGlow.red,
+        toolbox.errorGlow.green,
+        toolbox.errorGlow.blue,
+        easedOpen * 0.92f);
+    m_RubbishBinShader->setFloat("u_OpenAmount", easedOpen);
+
+    glBindVertexArray(m_NodeCardVertexArray);
+    glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
+
     constexpr std::string_view label = "DELETE";
+    const float labelX =
+        RUBBISH_BIN_X +
+        (RUBBISH_BIN_WIDTH - m_RobotoMonoPointerTextRenderer->measureWidth(label)) / 2.0f;
+    const float labelY = RUBBISH_BIN_Y + RUBBISH_BIN_HEIGHT + 48.0f;
+    const float labelR = bin.label.red + (toolbox.error.red - bin.label.red) * easedOpen;
+    const float labelG = bin.label.green + (toolbox.error.green - bin.label.green) * easedOpen;
+    const float labelB = bin.label.blue + (toolbox.error.blue - bin.label.blue) * easedOpen;
+
     m_RobotoMonoPointerTextRenderer->draw(
         label,
-        RUBBISH_BIN_X + (RUBBISH_BIN_WIDTH - m_RobotoMonoPointerTextRenderer->measureWidth(label)) / 2.0f,
-        RUBBISH_BIN_Y + RUBBISH_BIN_HEIGHT + 46.0f,
-        m_Theme->workbench.rubbishBin.label.red,
-        m_Theme->workbench.rubbishBin.label.green,
-        m_Theme->workbench.rubbishBin.label.blue,
-        m_Theme->workbench.rubbishBin.label.alpha);
+        labelX + 1.0f,
+        labelY + 1.5f,
+        1.0f,
+        1.0f,
+        1.0f,
+        0.38f);
+    m_RobotoMonoPointerTextRenderer->draw(
+        label,
+        labelX,
+        labelY,
+        labelR,
+        labelG,
+        labelB,
+        bin.label.alpha);
 }
 
 void Application::drawHintDrawer() const {
@@ -3246,6 +3307,7 @@ void Application::applySandboxState(const SandboxState& state) {
     m_TempAdvanceFeedback = AdvanceFeedback::None;
     m_CurrAdvanceFeedbackRemaining = 0.0f;
     m_TempAdvanceFeedbackRemaining = 0.0f;
+    m_RubbishBinOpenAmount = 0.0f;
 
     std::unordered_map<std::uint32_t, model::NodeId> nodeIds;
     nodeIds.reserve(state.nodes.size());

@@ -267,6 +267,7 @@ private:
     std::unique_ptr<ShaderProgram> m_ColorShader;
     std::unique_ptr<ShaderProgram> m_NodeCardShader;
     std::unique_ptr<ShaderProgram> m_WoodShader;
+    std::unique_ptr<ShaderProgram> m_RubbishBinShader;
     std::unique_ptr<TextRenderer> m_RobotoMonoValueTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoMonoPointerTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoRegularTextRenderer;
@@ -303,6 +304,7 @@ private:
     HintDrawerState m_HintDrawer;
     float m_HintDrawerOpenAmount = 0.0f;
     float m_HintLockedFeedbackRemaining = 0.0f;
+    float m_RubbishBinOpenAmount = 0.0f;
     std::mt19937 m_RandomEngine{std::random_device{}()};
     unsigned int m_RectangleVertexArray = 0;
     unsigned int m_RectangleVertexBuffer = 0;
