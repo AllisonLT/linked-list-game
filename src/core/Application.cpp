@@ -99,6 +99,19 @@ constexpr render::Rectangle INIT_BUTTON{
     82.0f,
     34.0f,
 };
+constexpr render::Rectangle MENU_BUTTON{
+    INIT_BUTTON.x + INIT_BUTTON.width + 12.0f,
+    INIT_BUTTON.y,
+    88.0f,
+    INIT_BUTTON.height,
+};
+constexpr float INTRO_CARD_WIDTH = 310.0f;
+constexpr float INTRO_CARD_HEIGHT = 310.0f;
+constexpr float INTRO_CARD_GAP = 0.0f;
+constexpr float INTRO_CARDS_Y = 395.0f;
+constexpr float INTRO_CARDS_START_X =
+    (Window::TARGET_WIDTH - ((3.0f * INTRO_CARD_WIDTH) + (2.0f * INTRO_CARD_GAP))) * 0.5f;
+constexpr float INTRO_STATUS_DURATION = 2.6f;
 constexpr float TOOLBOX_WIDTH = 255.0f;
 constexpr float TOOLBOX_HEIGHT = 488.0f;
 constexpr float TOOLBOX_X = WORKBENCH_X + WORKBENCH_WIDTH - TOOLBOX_WIDTH - 50.0f;
@@ -194,6 +207,89 @@ constexpr float toNormalizedDeviceY(float canvasY) {
     return 1.0f - (canvasY / Window::TARGET_HEIGHT) * 2.0f;
 }
 
+constexpr unsigned int introGridHash(int a, int b, unsigned int salt) {
+    unsigned int h = static_cast<unsigned int>(a) * 374761393u +
+                     static_cast<unsigned int>(b) * 668265263u + salt * 1442695041u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return h ^ (h >> 16u);
+}
+
+// Sign of vertical seam between (col, row) and (col + 1, row):
+// +1.0f -> left cell has right tab, right cell has left cutout.
+// -1.0f -> left cell has right cutout, right cell has left tab.
+constexpr float introVerticalEdgeSign(int col, int row) {
+    if (row == 0) {
+        if (col == -1) {
+            return -1.0f; // Tutorial gets a left tab into background col -1
+        }
+        if (col == 0 || col == 1 || col == 2) {
+            return 1.0f; // Tutorial -> Levels -> Sandbox -> background col 3
+        }
+    }
+    return (introGridHash(col, row, 1u) & 1u) == 0u ? 1.0f : -1.0f;
+}
+
+// Sign of horizontal seam between (col, row) and (col, row + 1):
+// +1.0f -> upper cell has bottom tab, lower cell has top cutout.
+// -1.0f -> upper cell has bottom cutout, lower cell has top tab.
+constexpr float introHorizontalEdgeSign(int col, int row) {
+    return (introGridHash(col, row, 2u) & 1u) == 0u ? 1.0f : -1.0f;
+}
+
+// Returns (left, right, top, bottom) where +1 = protruding tab, -1 = concave cutout.
+glm::vec4 introPuzzleSides(int col, int row) {
+    return {
+        -introVerticalEdgeSign(col - 1, row),
+        introVerticalEdgeSign(col, row),
+        -introHorizontalEdgeSign(col, row - 1),
+        introHorizontalEdgeSign(col, row),
+    };
+}
+
+constexpr render::Rectangle introPuzzleCellRect(int col, int row) {
+    return {
+        INTRO_CARDS_START_X + static_cast<float>(col) * (INTRO_CARD_WIDTH + INTRO_CARD_GAP),
+        INTRO_CARDS_Y + static_cast<float>(row) * (INTRO_CARD_HEIGHT + INTRO_CARD_GAP),
+        INTRO_CARD_WIDTH,
+        INTRO_CARD_HEIGHT,
+    };
+}
+
+render::Color pastelColorFromHsv(float hueDegrees, float saturation, float value) {
+    const float h = std::fmod(hueDegrees, 360.0f) / 60.0f;
+    const float c = value * saturation;
+    const float x = c * (1.0f - std::abs(std::fmod(h, 2.0f) - 1.0f));
+    const float m = value - c;
+    float r = 0.0f;
+    float g = 0.0f;
+    float b = 0.0f;
+    if (h < 1.0f) {
+        r = c;
+        g = x;
+    } else if (h < 2.0f) {
+        r = x;
+        g = c;
+    } else if (h < 3.0f) {
+        g = c;
+        b = x;
+    } else if (h < 4.0f) {
+        g = x;
+        b = c;
+    } else if (h < 5.0f) {
+        r = x;
+        b = c;
+    } else {
+        r = c;
+        b = x;
+    }
+    return {
+        .red = std::clamp(r + m, 0.0f, 1.0f),
+        .green = std::clamp(g + m, 0.0f, 1.0f),
+        .blue = std::clamp(b + m, 0.0f, 1.0f),
+        .alpha = 1.0f,
+    };
+}
+
 } // namespace
 
 Application::Application(SplashScreen* splash) {
@@ -229,6 +325,9 @@ Application::Application(SplashScreen* splash) {
     m_TapePointerShader = std::make_unique<ShaderProgram>(
         "assets/shaders/tape_pointer.vert",
         "assets/shaders/tape_pointer.frag");
+    m_JigsawPieceShader = std::make_unique<ShaderProgram>(
+        "assets/shaders/jigsaw_piece.vert",
+        "assets/shaders/jigsaw_piece.frag");
 
     updateSplash("Loading fonts", 0.55f);
     m_RobotoMonoValueTextRenderer = std::make_unique<TextRenderer>(
@@ -240,6 +339,9 @@ Application::Application(SplashScreen* splash) {
     m_RobotoRegularTextRenderer = std::make_unique<TextRenderer>(
         "assets/fonts/Roboto-Regular.ttf",
         32);
+    m_TitleTextRenderer = std::make_unique<TextRenderer>(
+        "assets/fonts/Roboto-Regular.ttf",
+        84);
 
     updateSplash("Loading textures", 0.78f);
     m_TapeInactiveTexture = std::make_unique<TextureRenderer>(
@@ -270,6 +372,7 @@ Application::Application(SplashScreen* splash) {
         saveSandbox();
     }
     createRectangleRenderer();
+    m_IntroPuzzleSeed = static_cast<unsigned int>(m_RandomEngine());
 
     updateSplash("Ready", 1.0f);
     render();
@@ -310,6 +413,34 @@ void Application::processInput() {
 }
 
 void Application::update(float deltaTime) {
+    if (m_ScreenController.currentScreen() == AppScreen::Intro) {
+        const std::optional<IntroOption> hoveredOption =
+            Input::isMouseInsideCanvas()
+                ? introOptionAt(Input::getMousePosition().x, Input::getMousePosition().y)
+                : std::nullopt;
+        constexpr float hoverSpeed = 9.0f;
+        for (std::size_t index = 0; index < m_IntroCardHoverAmounts.size(); ++index) {
+            const float target =
+                hoveredOption && static_cast<std::size_t>(*hoveredOption) == index ? 1.0f : 0.0f;
+            float& amount = m_IntroCardHoverAmounts[index];
+            if (amount < target) {
+                amount = std::min(target, amount + deltaTime * hoverSpeed);
+            } else if (amount > target) {
+                amount = std::max(target, amount - deltaTime * hoverSpeed);
+            }
+        }
+        if (m_IntroStatusRemaining > 0.0f) {
+            m_IntroStatusRemaining = std::max(0.0f, m_IntroStatusRemaining - deltaTime);
+            if (m_IntroStatusRemaining == 0.0f) {
+                m_ScreenController.clearStatusMessage();
+            }
+        }
+
+        m_Window->setTitle("LinkedListGame");
+        Input::update();
+        return;
+    }
+
     const auto updateAdvanceFeedback = [deltaTime](
                                            AdvanceFeedback& feedback,
                                            float& feedbackRemaining) {
@@ -378,6 +509,209 @@ void Application::update(float deltaTime) {
 
 void Application::render() {
     m_Window->beginRender();
+    if (m_ScreenController.currentScreen() == AppScreen::Intro) {
+        renderIntroScreen();
+    } else {
+        renderSandboxScreen();
+    }
+    m_Window->endRender();
+}
+
+void Application::renderIntroScreen() const {
+    const Theme& theme = *m_Theme;
+
+    const auto drawJigsawPiece = [this](
+                                     const render::Rectangle& rect,
+                                     const glm::vec4& sides,
+                                     const Color& pieceColor,
+                                     const Color& glowColor,
+                                     float glowRadius,
+                                     float elevation,
+                                     bool subtle) {
+        const float basePad = subtle ? 14.0f : 42.0f;
+        const float tabExtra = 62.0f;
+        const float padLeft = basePad + (sides.x > 0.5f ? tabExtra : 0.0f);
+        const float padRight = (subtle ? 14.0f : 56.0f) + (sides.y > 0.5f ? tabExtra : 0.0f);
+        const float padTop = basePad + (sides.z > 0.5f ? tabExtra : 0.0f);
+        const float padBottom = (subtle ? 18.0f : 60.0f) + (sides.w > 0.5f ? tabExtra : 0.0f);
+
+        const float left = rect.x - padLeft;
+        const float top = rect.y - padTop;
+        const float right = rect.x + rect.width + padRight;
+        const float bottom = rect.y + rect.height + padBottom;
+
+        const float vertices[] = {
+            toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+            toNormalizedDeviceX(right), toNormalizedDeviceY(top), right, top,
+            toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+            toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+            toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+            toNormalizedDeviceX(left), toNormalizedDeviceY(bottom), left, bottom,
+        };
+
+        m_JigsawPieceShader->use();
+        m_JigsawPieceShader->setVec4("u_PieceRect", rect.x, rect.y, rect.width, rect.height);
+        m_JigsawPieceShader->setVec4("u_Sides", sides.x, sides.y, sides.z, sides.w);
+        m_JigsawPieceShader->setVec4(
+            "u_PieceColor",
+            pieceColor.red,
+            pieceColor.green,
+            pieceColor.blue,
+            pieceColor.alpha);
+        m_JigsawPieceShader->setVec4(
+            "u_GlowColor",
+            glowColor.red,
+            glowColor.green,
+            glowColor.blue,
+            glowColor.alpha);
+        m_JigsawPieceShader->setFloat("u_GlowRadius", glowRadius);
+        m_JigsawPieceShader->setFloat("u_Elevation", elevation);
+        m_JigsawPieceShader->setFloat("u_Subtle", subtle ? 1.0f : 0.0f);
+
+        glBindVertexArray(m_NodeCardVertexArray);
+        glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glBindVertexArray(0);
+    };
+
+    // 0. Unselectable, randomly tinted very-light pastel background jigsaw pieces
+    constexpr Color noGlow{0.0f, 0.0f, 0.0f, 0.0f};
+    for (int row = -2; row <= 2; ++row) {
+        for (int col = -2; col <= 4; ++col) {
+            if (row == 0 && col >= 0 && col <= 2) {
+                continue;
+            }
+            const unsigned int h1 = introGridHash(col, row, m_IntroPuzzleSeed ^ 0x9e3779b9u);
+            const unsigned int h2 = introGridHash(col, row, m_IntroPuzzleSeed ^ 0x7f4a7c15u);
+            const float hue = static_cast<float>(h1 & 1023u) * (360.0f / 1024.0f);
+            const float sat = 0.10f + (static_cast<float>(h2 & 255u) / 255.0f) * 0.11f;
+            const float val = 0.92f + (static_cast<float>((h2 >> 8u) & 255u) / 255.0f) * 0.06f;
+            const Color pieceColor = pastelColorFromHsv(hue, sat, val);
+            drawJigsawPiece(
+                introPuzzleCellRect(col, row),
+                introPuzzleSides(col, row),
+                pieceColor,
+                noGlow,
+                0.0f,
+                0.0f,
+                true);
+        }
+    }
+
+    // 1. Title in the top middle
+    constexpr std::string_view title = "LinkedListGame";
+    const float titleWidth = m_TitleTextRenderer->measureWidth(title);
+    const float titleX = (Window::TARGET_WIDTH - titleWidth) * 0.5f;
+    constexpr float titleY = 230.0f;
+    m_TitleTextRenderer->draw(
+        title,
+        titleX + 2.0f,
+        titleY + 3.0f,
+        1.0f,
+        1.0f,
+        1.0f,
+        0.55f);
+    m_TitleTextRenderer->draw(
+        title,
+        titleX,
+        titleY,
+        theme.pointer.label.red,
+        theme.pointer.label.green,
+        theme.pointer.label.blue,
+        theme.pointer.label.alpha);
+
+    // 2. Three tightly interlocked interactive jigsaw pieces: Tutorial, Levels, Sandbox
+    // Draw hovered piece last so it lifts cleanly above its neighbors.
+    const std::vector<Color>& palette = theme.nodeCard.palette;
+    const std::array<std::size_t, 3> paletteIndices{3, 2, 0};
+    std::array<std::size_t, 3> drawOrder{0, 1, 2};
+    std::stable_sort(
+        drawOrder.begin(),
+        drawOrder.end(),
+        [this](std::size_t a, std::size_t b) {
+            return m_IntroCardHoverAmounts[a] < m_IntroCardHoverAmounts[b];
+        });
+
+    for (const std::size_t index : drawOrder) {
+        const IntroOptionInfo& option = INTRO_OPTIONS[index];
+        const float hover = m_IntroCardHoverAmounts[index];
+        const float easedHover = hover * hover * (3.0f - 2.0f * hover);
+        render::Rectangle rect = introCardRect(index);
+        rect.y -= easedHover * 5.0f;
+        const glm::vec4 sides = introPuzzleSides(static_cast<int>(index), 0);
+
+        const Color pieceColor =
+            palette.empty()
+                ? theme.nodeCard.defaultFill
+                : palette[paletteIndices[index] % palette.size()];
+
+        Color glowColor =
+            option.available ? theme.nodeCard.hoverGlow : theme.workbench.toolbox.errorGlow;
+        glowColor.alpha = easedHover * 0.85f;
+        const float glowRadius = 26.0f;
+        const float elevation = easedHover * 0.85f;
+
+        drawJigsawPiece(rect, sides, pieceColor, glowColor, glowRadius, elevation, false);
+
+        // Center the label inside the solid body region (accounting for cutouts)
+        const float leftInset = sides.x < -0.5f ? 58.0f : 0.0f;
+        const float rightInset = sides.y < -0.5f ? 58.0f : 0.0f;
+        const float textAreaLeft = rect.x + leftInset;
+        const float textAreaWidth = rect.width - leftInset - rightInset;
+        const float labelWidth = m_RobotoMonoValueTextRenderer->measureWidth(option.title);
+        const float labelX = textAreaLeft + (textAreaWidth - labelWidth) * 0.5f;
+        const float labelY = rect.y + (rect.height + 32.0f) * 0.5f;
+
+        m_RobotoMonoValueTextRenderer->draw(
+            option.title,
+            labelX + 2.0f,
+            labelY + 3.0f,
+            0.02f,
+            0.04f,
+            0.08f,
+            0.42f);
+        m_RobotoMonoValueTextRenderer->draw(
+            option.title,
+            labelX,
+            labelY,
+            theme.nodeCard.text.red,
+            theme.nodeCard.text.green,
+            theme.nodeCard.text.blue,
+            theme.nodeCard.text.alpha);
+    }
+
+    // Notification when Tutorial or Levels is clicked
+    if (!m_ScreenController.statusMessage().empty() && m_IntroStatusRemaining > 0.0f) {
+        const float fade = std::clamp(m_IntroStatusRemaining / 0.45f, 0.0f, 1.0f);
+        const std::string& msg = m_ScreenController.statusMessage();
+        const float msgW = m_RobotoRegularTextRenderer->measureWidth(msg);
+        const float msgX = (Window::TARGET_WIDTH - msgW) * 0.5f;
+        constexpr float msgY = 800.0f;
+        m_RobotoRegularTextRenderer->draw(
+            msg,
+            msgX,
+            msgY,
+            theme.pointer.label.red,
+            theme.pointer.label.green,
+            theme.pointer.label.blue,
+            fade);
+    }
+
+    // 3. GPL v3 License note in the bottom-left corner
+    constexpr std::string_view licenseNote = "Copyright (C) 2026 Zi Ye  |  GNU GPL v3";
+    m_RobotoMonoPointerTextRenderer->draw(
+        licenseNote,
+        28.0f,
+        Window::TARGET_HEIGHT - 24.0f,
+        theme.pointer.label.red,
+        theme.pointer.label.green,
+        theme.pointer.label.blue,
+        0.72f);
+}
+
+void Application::renderSandboxScreen() const {
     drawWorkbench();
     drawExampleConnections(m_CorrectExample);
     const auto drawNode = [this](const NodeReference& reference) {
@@ -431,10 +765,35 @@ void Application::render() {
     }
     drawTapePreview();
     drawHeldTool();
-    m_Window->endRender();
 }
 
 void Application::updateInteraction() {
+    if (m_ScreenController.currentScreen() == AppScreen::Intro) {
+        updateIntroInteraction();
+    } else {
+        updateSandboxInteraction();
+    }
+}
+
+void Application::updateIntroInteraction() {
+    if (!Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT) || !Input::isMouseInsideCanvas()) {
+        return;
+    }
+
+    const glm::vec2 mouse = Input::getMousePosition();
+    const std::optional<IntroOption> clicked = introOptionAt(mouse.x, mouse.y);
+    if (!clicked) {
+        return;
+    }
+
+    if (m_ScreenController.selectIntroOption(*clicked)) {
+        enterSandbox();
+    } else {
+        m_IntroStatusRemaining = INTRO_STATUS_DURATION;
+    }
+}
+
+void Application::updateSandboxInteraction() {
     const glm::vec2 mouse = Input::getMousePosition();
     const bool leftJustPressed = Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT);
     if (leftJustPressed) {
@@ -503,6 +862,9 @@ void Application::updateInteraction() {
     const bool clickedInit =
         leftJustPressed &&
         isInitButtonAt(mouse.x, mouse.y);
+    const bool clickedMenu =
+        leftJustPressed &&
+        isMenuButtonAt(mouse.x, mouse.y);
     const bool clickedClosedCodeDrawerFace =
         leftJustPressed && m_CodeDrawerOpenAmount <= 0.05f &&
         isPointInsideRectangle(codeDrawerFaceRect(), mouse.x, mouse.y);
@@ -565,6 +927,9 @@ void Application::updateInteraction() {
         m_DragState.reset();
     } else if (clickedInit && !nodeHasInputPriority) {
         resetSandbox();
+    } else if (clickedMenu && !nodeHasInputPriority) {
+        returnToIntro();
+        return;
     } else if (
         leftJustPressed &&
         m_HeldTool == HeldTool::Scissors) {
@@ -929,6 +1294,27 @@ void Application::drawWorkbench() const {
         "INIT",
         INIT_BUTTON.x + 17.0f,
         INIT_BUTTON.y + 25.0f,
+        theme.workbench.toolbox.inactiveLabel.red,
+        theme.workbench.toolbox.inactiveLabel.green,
+        theme.workbench.toolbox.inactiveLabel.blue,
+        theme.workbench.toolbox.inactiveLabel.alpha);
+    if (isMenuButtonHovered()) {
+        drawRectangle(
+            {
+                MENU_BUTTON.x - 6.0f,
+                MENU_BUTTON.y - 6.0f,
+                MENU_BUTTON.width + 12.0f,
+                MENU_BUTTON.height + 12.0f,
+            },
+            theme.workbench.toolbox.selected);
+    }
+    drawRectangle(
+        MENU_BUTTON,
+        isMenuButtonHovered() ? theme.workbench.toolbox.selected : theme.workbench.toolbox.button);
+    m_RobotoMonoPointerTextRenderer->draw(
+        "MENU",
+        MENU_BUTTON.x + 19.0f,
+        MENU_BUTTON.y + 25.0f,
         theme.workbench.toolbox.inactiveLabel.red,
         theme.workbench.toolbox.inactiveLabel.green,
         theme.workbench.toolbox.inactiveLabel.blue,
@@ -2825,6 +3211,102 @@ std::optional<Application::ClampTarget> Application::emptyClampSlotAt(float x, f
     return std::nullopt;
 }
 
+render::Rectangle Application::introCardRect(std::size_t index) {
+    return {
+        INTRO_CARDS_START_X + static_cast<float>(index) * (INTRO_CARD_WIDTH + INTRO_CARD_GAP),
+        INTRO_CARDS_Y,
+        INTRO_CARD_WIDTH,
+        INTRO_CARD_HEIGHT,
+    };
+}
+
+std::optional<IntroOption> Application::introOptionAt(float x, float y) const {
+    const auto isInsideTabLocal = [](float axisOut, float perp) {
+        const float knobDx = axisOut - 32.0f;
+        const bool inKnob = (knobDx * knobDx + perp * perp) <= (27.0f * 27.0f);
+        const bool inNeck =
+            axisOut >= 0.0f && axisOut <= 24.0f && std::abs(perp) <= 14.0f;
+        return inKnob || inNeck;
+    };
+
+    const auto isInsidePiece = [&isInsideTabLocal](std::size_t index, float px, float py) {
+        const render::Rectangle rect = introCardRect(index);
+        const glm::vec4 sides = introPuzzleSides(static_cast<int>(index), 0);
+        const float cx = rect.x + (rect.width * 0.5f);
+        const float cy = rect.y + (rect.height * 0.5f);
+        const float halfW = rect.width * 0.5f;
+        const float halfH = rect.height * 0.5f;
+        const float rx = px - cx;
+        const float ry = py - cy;
+
+        // Protruding tabs belong to this piece even outside its base rectangle
+        if (sides.x > 0.5f && isInsideTabLocal(-(rx + halfW), ry)) {
+            return true;
+        }
+        if (sides.y > 0.5f && isInsideTabLocal(rx - halfW, ry)) {
+            return true;
+        }
+        if (sides.z > 0.5f && isInsideTabLocal(-(ry + halfH), rx)) {
+            return true;
+        }
+        if (sides.w > 0.5f && isInsideTabLocal(ry - halfH, rx)) {
+            return true;
+        }
+
+        if (!isPointInsideRectangle(rect, px, py)) {
+            return false;
+        }
+
+        // Concave cutouts belong to the neighboring piece, not this piece
+        if (sides.x < -0.5f && isInsideTabLocal(rx + halfW, ry)) {
+            return false;
+        }
+        if (sides.y < -0.5f && isInsideTabLocal(-(rx - halfW), ry)) {
+            return false;
+        }
+        if (sides.z < -0.5f && isInsideTabLocal(ry + halfH, rx)) {
+            return false;
+        }
+        if (sides.w < -0.5f && isInsideTabLocal(-(ry - halfH), rx)) {
+            return false;
+        }
+
+        return true;
+    };
+
+    for (std::size_t index = 0; index < INTRO_OPTIONS.size(); ++index) {
+        if (isInsidePiece(index, x, y)) {
+            return INTRO_OPTIONS[index].id;
+        }
+    }
+    return std::nullopt;
+}
+
+void Application::enterSandbox() {
+    m_IntroCardHoverAmounts.fill(0.0f);
+    m_IntroStatusRemaining = 0.0f;
+    m_HeldTool = HeldTool::None;
+    m_DragState.reset();
+    m_TapeDrag.reset();
+    m_HoveredNode.reset();
+    m_SelectedNode.reset();
+}
+
+void Application::returnToIntro() {
+    finishNodeAnimations();
+    saveSandbox();
+    m_HeldTool = HeldTool::None;
+    m_DragState.reset();
+    m_TapeDrag.reset();
+    m_HoveredNode.reset();
+    m_HoveredScissorsTarget.reset();
+    m_HoveredTapeSource.reset();
+    m_HoveredTapeTarget.reset();
+    m_IntroCardHoverAmounts.fill(0.0f);
+    m_IntroStatusRemaining = 0.0f;
+    m_ScreenController.returnToIntro();
+}
+
 bool Application::isInitButtonAt(float x, float y) const {
     return isPointInsideRectangle(INIT_BUTTON, x, y);
 }
@@ -2836,6 +3318,19 @@ bool Application::isInitButtonHovered() const {
 
     const glm::vec2 mouse = Input::getMousePosition();
     return isInitButtonAt(mouse.x, mouse.y);
+}
+
+bool Application::isMenuButtonAt(float x, float y) const {
+    return isPointInsideRectangle(MENU_BUTTON, x, y);
+}
+
+bool Application::isMenuButtonHovered() const {
+    if (!Input::isMouseInsideCanvas()) {
+        return false;
+    }
+
+    const glm::vec2 mouse = Input::getMousePosition();
+    return isMenuButtonAt(mouse.x, mouse.y);
 }
 
 bool Application::isRubbishBinDropTarget() const {

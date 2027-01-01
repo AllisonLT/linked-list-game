@@ -20,6 +20,7 @@
 
 #include "core/CodeLog.hpp"
 #include "core/HintDrawerState.hpp"
+#include "core/ScreenState.hpp"
 #include "core/ShaderProgram.hpp"
 #include "core/SandboxState.hpp"
 #include "core/TextRenderer.hpp"
@@ -32,6 +33,7 @@
 #include "view/NodeViewState.hpp"
 #include <glm/vec2.hpp>
 #include <memory>
+#include <array>
 #include <filesystem>
 #include <optional>
 #include <random>
@@ -129,9 +131,17 @@ private:
     void processInput();
     void update(float deltaTime);
     void render();
+    void renderIntroScreen() const;
+    void renderSandboxScreen() const;
     void updateInteraction();
+    void updateIntroInteraction();
+    void updateSandboxInteraction();
     void updateHoveredNode();
     void createRectangleRenderer();
+    [[nodiscard]] static render::Rectangle introCardRect(std::size_t index);
+    [[nodiscard]] std::optional<IntroOption> introOptionAt(float x, float y) const;
+    void enterSandbox();
+    void returnToIntro();
     void drawWorkbench() const;
     void drawToolbox() const;
     void drawAdvanceTool(
@@ -230,6 +240,8 @@ private:
     [[nodiscard]] std::optional<ClampTarget> emptyClampSlotAt(float x, float y) const;
     [[nodiscard]] bool isInitButtonAt(float x, float y) const;
     [[nodiscard]] bool isInitButtonHovered() const;
+    [[nodiscard]] bool isMenuButtonAt(float x, float y) const;
+    [[nodiscard]] bool isMenuButtonHovered() const;
     [[nodiscard]] bool isRubbishBinDropTarget() const;
     [[nodiscard]] bool isKeyTargetHovered() const;
     [[nodiscard]] std::optional<NodeReference> findScissorsTarget(float x, float y) const;
@@ -271,9 +283,11 @@ private:
     std::unique_ptr<ShaderProgram> m_RubbishBinShader;
     std::unique_ptr<ShaderProgram> m_ScrollShader;
     std::unique_ptr<ShaderProgram> m_TapePointerShader;
+    std::unique_ptr<ShaderProgram> m_JigsawPieceShader;
     std::unique_ptr<TextRenderer> m_RobotoMonoValueTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoMonoPointerTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoRegularTextRenderer;
+    std::unique_ptr<TextRenderer> m_TitleTextRenderer;
     std::unique_ptr<TextureRenderer> m_TapeInactiveTexture;
     std::unique_ptr<TextureRenderer> m_TapeActiveTexture;
     std::unique_ptr<TextureRenderer> m_ScissorsInactiveTexture;
@@ -308,6 +322,10 @@ private:
     float m_HintDrawerOpenAmount = 0.0f;
     float m_HintLockedFeedbackRemaining = 0.0f;
     float m_RubbishBinOpenAmount = 0.0f;
+    ScreenController m_ScreenController;
+    std::array<float, 3> m_IntroCardHoverAmounts{0.0f, 0.0f, 0.0f};
+    float m_IntroStatusRemaining = 0.0f;
+    unsigned int m_IntroPuzzleSeed = 0u;
     std::mt19937 m_RandomEngine{std::random_device{}()};
     unsigned int m_RectangleVertexArray = 0;
     unsigned int m_RectangleVertexBuffer = 0;
