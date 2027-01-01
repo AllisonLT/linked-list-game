@@ -1,6 +1,7 @@
 #include "core/CodeLog.hpp"
 #include "core/HintDrawerState.hpp"
 #include "core/SandboxState.hpp"
+#include "core/ScreenState.hpp"
 #include "core/Theme.hpp"
 #include "render/CardHitTest.hpp"
 #include "render/PointerHitTest.hpp"
@@ -499,6 +500,53 @@ void testHintDrawerKeyInteractionAndPagination() {
         "reset closes the hint drawer and returns to the first hint");
 }
 
+void testIntroScreenStateAndNavigation() {
+    require(game::core::INTRO_OPTIONS.size() == 3, "intro screen lists three options");
+    require(
+        game::core::INTRO_OPTIONS[0].id == game::core::IntroOption::Tutorial &&
+            game::core::INTRO_OPTIONS[0].title == "Tutorial" &&
+            game::core::INTRO_OPTIONS[1].id == game::core::IntroOption::Levels &&
+            game::core::INTRO_OPTIONS[1].title == "Levels" &&
+            game::core::INTRO_OPTIONS[2].id == game::core::IntroOption::Sandbox &&
+            game::core::INTRO_OPTIONS[2].title == "Sandbox",
+        "intro options appear from left to right as Tutorial, Levels, Sandbox");
+
+    game::core::ScreenController controller;
+    require(
+        controller.currentScreen() == game::core::AppScreen::Intro,
+        "application starts on the intro screen");
+    require(controller.statusMessage().empty(), "intro screen starts without a status message");
+
+    require(
+        !controller.selectIntroOption(game::core::IntroOption::Tutorial),
+        "selecting Tutorial stays on intro screen until implemented");
+    require(
+        controller.currentScreen() == game::core::AppScreen::Intro &&
+            !controller.statusMessage().empty(),
+        "selecting Tutorial sets a placeholder status message");
+
+    require(
+        !controller.selectIntroOption(game::core::IntroOption::Levels),
+        "selecting Levels stays on intro screen until implemented");
+    require(
+        controller.currentScreen() == game::core::AppScreen::Intro &&
+            !controller.statusMessage().empty(),
+        "selecting Levels sets a placeholder status message");
+
+    require(
+        controller.selectIntroOption(game::core::IntroOption::Sandbox),
+        "selecting Sandbox transitions to the sandbox game");
+    require(
+        controller.currentScreen() == game::core::AppScreen::Sandbox &&
+            controller.statusMessage().empty(),
+        "entering Sandbox clears any intro status message");
+
+    controller.returnToIntro();
+    require(
+        controller.currentScreen() == game::core::AppScreen::Intro,
+        "returning to menu restores the intro screen");
+}
+
 } // namespace
 
 int main() {
@@ -519,4 +567,5 @@ int main() {
     testCodeLogAutoScrollsAndClears();
     testPersistsSandboxState();
     testHintDrawerKeyInteractionAndPagination();
+    testIntroScreenStateAndNavigation();
 }

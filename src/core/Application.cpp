@@ -99,6 +99,19 @@ constexpr render::Rectangle INIT_BUTTON{
     82.0f,
     34.0f,
 };
+constexpr render::Rectangle MENU_BUTTON{
+    INIT_BUTTON.x + INIT_BUTTON.width + 12.0f,
+    INIT_BUTTON.y,
+    88.0f,
+    INIT_BUTTON.height,
+};
+constexpr float INTRO_CARD_WIDTH = 340.0f;
+constexpr float INTRO_CARD_HEIGHT = 280.0f;
+constexpr float INTRO_CARD_GAP = 0.0f;
+constexpr float INTRO_CARDS_Y = 415.0f;
+constexpr float INTRO_CARDS_START_X =
+    (Window::TARGET_WIDTH - ((3.0f * INTRO_CARD_WIDTH) + (2.0f * INTRO_CARD_GAP))) * 0.5f;
+constexpr float INTRO_STATUS_DURATION = 2.6f;
 constexpr float TOOLBOX_WIDTH = 255.0f;
 constexpr float TOOLBOX_HEIGHT = 488.0f;
 constexpr float TOOLBOX_X = WORKBENCH_X + WORKBENCH_WIDTH - TOOLBOX_WIDTH - 50.0f;
@@ -229,6 +242,9 @@ Application::Application(SplashScreen* splash) {
     m_TapePointerShader = std::make_unique<ShaderProgram>(
         "assets/shaders/tape_pointer.vert",
         "assets/shaders/tape_pointer.frag");
+    m_JigsawPieceShader = std::make_unique<ShaderProgram>(
+        "assets/shaders/jigsaw_piece.vert",
+        "assets/shaders/jigsaw_piece.frag");
 
     updateSplash("Loading fonts", 0.55f);
     m_RobotoMonoValueTextRenderer = std::make_unique<TextRenderer>(
@@ -240,6 +256,9 @@ Application::Application(SplashScreen* splash) {
     m_RobotoRegularTextRenderer = std::make_unique<TextRenderer>(
         "assets/fonts/Roboto-Regular.ttf",
         32);
+    m_TitleTextRenderer = std::make_unique<TextRenderer>(
+        "assets/fonts/Roboto-Regular.ttf",
+        84);
 
     updateSplash("Loading textures", 0.78f);
     m_TapeInactiveTexture = std::make_unique<TextureRenderer>(
@@ -310,6 +329,34 @@ void Application::processInput() {
 }
 
 void Application::update(float deltaTime) {
+    if (m_ScreenController.currentScreen() == AppScreen::Intro) {
+        const std::optional<IntroOption> hoveredOption =
+            Input::isMouseInsideCanvas()
+                ? introOptionAt(Input::getMousePosition().x, Input::getMousePosition().y)
+                : std::nullopt;
+        constexpr float hoverSpeed = 9.0f;
+        for (std::size_t index = 0; index < m_IntroCardHoverAmounts.size(); ++index) {
+            const float target =
+                hoveredOption && static_cast<std::size_t>(*hoveredOption) == index ? 1.0f : 0.0f;
+            float& amount = m_IntroCardHoverAmounts[index];
+            if (amount < target) {
+                amount = std::min(target, amount + deltaTime * hoverSpeed);
+            } else if (amount > target) {
+                amount = std::max(target, amount - deltaTime * hoverSpeed);
+            }
+        }
+        if (m_IntroStatusRemaining > 0.0f) {
+            m_IntroStatusRemaining = std::max(0.0f, m_IntroStatusRemaining - deltaTime);
+            if (m_IntroStatusRemaining == 0.0f) {
+                m_ScreenController.clearStatusMessage();
+            }
+        }
+
+        m_Window->setTitle("LinkedListGame");
+        Input::update();
+        return;
+    }
+
     const auto updateAdvanceFeedback = [deltaTime](
                                            AdvanceFeedback& feedback,
                                            float& feedbackRemaining) {
@@ -378,6 +425,157 @@ void Application::update(float deltaTime) {
 
 void Application::render() {
     m_Window->beginRender();
+    if (m_ScreenController.currentScreen() == AppScreen::Intro) {
+        renderIntroScreen();
+    } else {
+        renderSandboxScreen();
+    }
+    m_Window->endRender();
+}
+
+void Application::renderIntroScreen() const {
+    const Theme& theme = *m_Theme;
+
+    // 1. Title in the top middle
+    constexpr std::string_view title = "LinkedListGame";
+    const float titleWidth = m_TitleTextRenderer->measureWidth(title);
+    const float titleX = (Window::TARGET_WIDTH - titleWidth) * 0.5f;
+    constexpr float titleY = 230.0f;
+    m_TitleTextRenderer->draw(
+        title,
+        titleX + 2.0f,
+        titleY + 3.0f,
+        1.0f,
+        1.0f,
+        1.0f,
+        0.38f);
+    m_TitleTextRenderer->draw(
+        title,
+        titleX,
+        titleY,
+        theme.pointer.label.red,
+        theme.pointer.label.green,
+        theme.pointer.label.blue,
+        theme.pointer.label.alpha);
+
+    // 2. Three tightly interlocked jigsaw pieces side-by-side: Tutorial, Levels, Sandbox
+    // Draw hovered piece last so it lifts cleanly above its neighbors.
+    const std::vector<Color>& palette = theme.nodeCard.palette;
+    const std::array<std::size_t, 3> paletteIndices{3, 2, 0};
+    std::array<std::size_t, 3> drawOrder{0, 1, 2};
+    std::stable_sort(
+        drawOrder.begin(),
+        drawOrder.end(),
+        [this](std::size_t a, std::size_t b) {
+            return m_IntroCardHoverAmounts[a] < m_IntroCardHoverAmounts[b];
+        });
+
+    for (const std::size_t index : drawOrder) {
+        const IntroOptionInfo& option = INTRO_OPTIONS[index];
+        const float hover = m_IntroCardHoverAmounts[index];
+        const float easedHover = hover * hover * (3.0f - 2.0f * hover);
+        render::Rectangle rect = introCardRect(index);
+        rect.y -= easedHover * 5.0f;
+        const bool hasLeftCutout = index > 0;
+        const bool hasRightTab = index + 1 < INTRO_OPTIONS.size();
+
+        const Color pieceColor =
+            palette.empty()
+                ? theme.nodeCard.defaultFill
+                : palette[paletteIndices[index] % palette.size()];
+
+        Color glowColor =
+            option.available ? theme.nodeCard.tapeTargetGlow : theme.nodeCard.hoverGlow;
+        glowColor.alpha = easedHover * 0.85f;
+        const float glowRadius = 26.0f;
+        const float elevation = easedHover * 0.85f;
+
+        const float padLeft = 40.0f;
+        const float padTop = 40.0f;
+        const float padRight = hasRightTab ? 105.0f : 56.0f;
+        const float padBottom = 60.0f;
+        const float left = rect.x - padLeft;
+        const float top = rect.y - padTop;
+        const float right = rect.x + rect.width + padRight;
+        const float bottom = rect.y + rect.height + padBottom;
+
+        const float vertices[] = {
+            toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+            toNormalizedDeviceX(right), toNormalizedDeviceY(top), right, top,
+            toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+            toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+            toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+            toNormalizedDeviceX(left), toNormalizedDeviceY(bottom), left, bottom,
+        };
+
+        m_JigsawPieceShader->use();
+        m_JigsawPieceShader->setVec4("u_PieceRect", rect.x, rect.y, rect.width, rect.height);
+        m_JigsawPieceShader->setVec4(
+            "u_Sides",
+            hasLeftCutout ? 1.0f : 0.0f,
+            hasRightTab ? 1.0f : 0.0f,
+            0.0f,
+            0.0f);
+        m_JigsawPieceShader->setVec4(
+            "u_PieceColor",
+            pieceColor.red,
+            pieceColor.green,
+            pieceColor.blue,
+            pieceColor.alpha);
+        m_JigsawPieceShader->setVec4(
+            "u_GlowColor",
+            glowColor.red,
+            glowColor.green,
+            glowColor.blue,
+            glowColor.alpha);
+        m_JigsawPieceShader->setFloat("u_GlowRadius", glowRadius);
+        m_JigsawPieceShader->setFloat("u_Elevation", elevation);
+
+        glBindVertexArray(m_NodeCardVertexArray);
+        glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glBindVertexArray(0);
+
+        // Center the label inside the solid body region (offset right when a left cutout is present)
+        const float textAreaLeft = rect.x + (hasLeftCutout ? 58.0f : 0.0f);
+        const float textAreaWidth = rect.width - (hasLeftCutout ? 58.0f : 0.0f);
+        const float labelWidth = m_RobotoMonoValueTextRenderer->measureWidth(option.title);
+        const float labelX = textAreaLeft + (textAreaWidth - labelWidth) * 0.5f;
+        const float labelY = rect.y + (rect.height + 32.0f) * 0.5f;
+
+        m_RobotoMonoValueTextRenderer->draw(
+            option.title,
+            labelX + 2.0f,
+            labelY + 3.0f,
+            0.02f,
+            0.04f,
+            0.08f,
+            0.42f);
+        m_RobotoMonoValueTextRenderer->draw(
+            option.title,
+            labelX,
+            labelY,
+            theme.nodeCard.text.red,
+            theme.nodeCard.text.green,
+            theme.nodeCard.text.blue,
+            theme.nodeCard.text.alpha);
+    }
+
+    // 3. GPL v3 License note in the bottom-left corner
+    constexpr std::string_view licenseNote = "Copyright (C) 2026 Zi Ye  |  GNU GPL v3";
+    m_RobotoMonoPointerTextRenderer->draw(
+        licenseNote,
+        28.0f,
+        Window::TARGET_HEIGHT - 24.0f,
+        theme.pointer.label.red,
+        theme.pointer.label.green,
+        theme.pointer.label.blue,
+        0.72f);
+}
+
+void Application::renderSandboxScreen() const {
     drawWorkbench();
     drawExampleConnections(m_CorrectExample);
     const auto drawNode = [this](const NodeReference& reference) {
@@ -431,10 +629,35 @@ void Application::render() {
     }
     drawTapePreview();
     drawHeldTool();
-    m_Window->endRender();
 }
 
 void Application::updateInteraction() {
+    if (m_ScreenController.currentScreen() == AppScreen::Intro) {
+        updateIntroInteraction();
+    } else {
+        updateSandboxInteraction();
+    }
+}
+
+void Application::updateIntroInteraction() {
+    if (!Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT) || !Input::isMouseInsideCanvas()) {
+        return;
+    }
+
+    const glm::vec2 mouse = Input::getMousePosition();
+    const std::optional<IntroOption> clicked = introOptionAt(mouse.x, mouse.y);
+    if (!clicked) {
+        return;
+    }
+
+    if (m_ScreenController.selectIntroOption(*clicked)) {
+        enterSandbox();
+    } else {
+        m_IntroStatusRemaining = INTRO_STATUS_DURATION;
+    }
+}
+
+void Application::updateSandboxInteraction() {
     const glm::vec2 mouse = Input::getMousePosition();
     const bool leftJustPressed = Input::isMouseButtonJustPressed(GLFW_MOUSE_BUTTON_LEFT);
     if (leftJustPressed) {
@@ -503,6 +726,9 @@ void Application::updateInteraction() {
     const bool clickedInit =
         leftJustPressed &&
         isInitButtonAt(mouse.x, mouse.y);
+    const bool clickedMenu =
+        leftJustPressed &&
+        isMenuButtonAt(mouse.x, mouse.y);
     const bool clickedClosedCodeDrawerFace =
         leftJustPressed && m_CodeDrawerOpenAmount <= 0.05f &&
         isPointInsideRectangle(codeDrawerFaceRect(), mouse.x, mouse.y);
@@ -565,6 +791,9 @@ void Application::updateInteraction() {
         m_DragState.reset();
     } else if (clickedInit && !nodeHasInputPriority) {
         resetSandbox();
+    } else if (clickedMenu && !nodeHasInputPriority) {
+        returnToIntro();
+        return;
     } else if (
         leftJustPressed &&
         m_HeldTool == HeldTool::Scissors) {
@@ -929,6 +1158,27 @@ void Application::drawWorkbench() const {
         "INIT",
         INIT_BUTTON.x + 17.0f,
         INIT_BUTTON.y + 25.0f,
+        theme.workbench.toolbox.inactiveLabel.red,
+        theme.workbench.toolbox.inactiveLabel.green,
+        theme.workbench.toolbox.inactiveLabel.blue,
+        theme.workbench.toolbox.inactiveLabel.alpha);
+    if (isMenuButtonHovered()) {
+        drawRectangle(
+            {
+                MENU_BUTTON.x - 6.0f,
+                MENU_BUTTON.y - 6.0f,
+                MENU_BUTTON.width + 12.0f,
+                MENU_BUTTON.height + 12.0f,
+            },
+            theme.workbench.toolbox.selected);
+    }
+    drawRectangle(
+        MENU_BUTTON,
+        isMenuButtonHovered() ? theme.workbench.toolbox.selected : theme.workbench.toolbox.button);
+    m_RobotoMonoPointerTextRenderer->draw(
+        "MENU",
+        MENU_BUTTON.x + 19.0f,
+        MENU_BUTTON.y + 25.0f,
         theme.workbench.toolbox.inactiveLabel.red,
         theme.workbench.toolbox.inactiveLabel.green,
         theme.workbench.toolbox.inactiveLabel.blue,
@@ -2825,6 +3075,67 @@ std::optional<Application::ClampTarget> Application::emptyClampSlotAt(float x, f
     return std::nullopt;
 }
 
+render::Rectangle Application::introCardRect(std::size_t index) {
+    return {
+        INTRO_CARDS_START_X + static_cast<float>(index) * (INTRO_CARD_WIDTH + INTRO_CARD_GAP),
+        INTRO_CARDS_Y,
+        INTRO_CARD_WIDTH,
+        INTRO_CARD_HEIGHT,
+    };
+}
+
+std::optional<IntroOption> Application::introOptionAt(float x, float y) const {
+    const auto isInsideRightTab = [](const render::Rectangle& rect, float px, float py) {
+        const float tabOriginX = rect.x + rect.width;
+        const float centerY = rect.y + (rect.height * 0.5f);
+        const float knobDx = px - (tabOriginX + 32.0f);
+        const float knobDy = py - centerY;
+        const bool inKnob = (knobDx * knobDx + knobDy * knobDy) <= (27.0f * 27.0f);
+        const bool inNeck =
+            px >= tabOriginX && px <= tabOriginX + 24.0f &&
+            py >= centerY - 14.0f && py <= centerY + 14.0f;
+        return inKnob || inNeck;
+    };
+
+    for (std::size_t index = 0; index < INTRO_OPTIONS.size(); ++index) {
+        const render::Rectangle rect = introCardRect(index);
+        if (index + 1 < INTRO_OPTIONS.size() && isInsideRightTab(rect, x, y)) {
+            return INTRO_OPTIONS[index].id;
+        }
+    }
+    for (std::size_t index = 0; index < INTRO_OPTIONS.size(); ++index) {
+        if (isPointInsideRectangle(introCardRect(index), x, y)) {
+            return INTRO_OPTIONS[index].id;
+        }
+    }
+    return std::nullopt;
+}
+
+void Application::enterSandbox() {
+    m_IntroCardHoverAmounts.fill(0.0f);
+    m_IntroStatusRemaining = 0.0f;
+    m_HeldTool = HeldTool::None;
+    m_DragState.reset();
+    m_TapeDrag.reset();
+    m_HoveredNode.reset();
+    m_SelectedNode.reset();
+}
+
+void Application::returnToIntro() {
+    finishNodeAnimations();
+    saveSandbox();
+    m_HeldTool = HeldTool::None;
+    m_DragState.reset();
+    m_TapeDrag.reset();
+    m_HoveredNode.reset();
+    m_HoveredScissorsTarget.reset();
+    m_HoveredTapeSource.reset();
+    m_HoveredTapeTarget.reset();
+    m_IntroCardHoverAmounts.fill(0.0f);
+    m_IntroStatusRemaining = 0.0f;
+    m_ScreenController.returnToIntro();
+}
+
 bool Application::isInitButtonAt(float x, float y) const {
     return isPointInsideRectangle(INIT_BUTTON, x, y);
 }
@@ -2836,6 +3147,19 @@ bool Application::isInitButtonHovered() const {
 
     const glm::vec2 mouse = Input::getMousePosition();
     return isInitButtonAt(mouse.x, mouse.y);
+}
+
+bool Application::isMenuButtonAt(float x, float y) const {
+    return isPointInsideRectangle(MENU_BUTTON, x, y);
+}
+
+bool Application::isMenuButtonHovered() const {
+    if (!Input::isMouseInsideCanvas()) {
+        return false;
+    }
+
+    const glm::vec2 mouse = Input::getMousePosition();
+    return isMenuButtonAt(mouse.x, mouse.y);
 }
 
 bool Application::isRubbishBinDropTarget() const {
