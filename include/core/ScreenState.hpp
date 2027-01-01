@@ -84,10 +84,8 @@ public:
             m_StatusMessage.clear();
             return true;
         case IntroOption::Tutorial:
-            m_StatusMessage = "Tutorial mode is coming soon - try Sandbox!";
-            return false;
         case IntroOption::Levels:
-            m_StatusMessage = "Levels mode is coming soon - try Sandbox!";
+            m_StatusMessage = "Coming so0O0on... Try the sandbox!";
             return false;
         }
         return false;

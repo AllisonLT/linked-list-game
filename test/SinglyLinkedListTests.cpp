@@ -522,16 +522,16 @@ void testIntroScreenStateAndNavigation() {
         "selecting Tutorial stays on intro screen until implemented");
     require(
         controller.currentScreen() == game::core::AppScreen::Intro &&
-            !controller.statusMessage().empty(),
-        "selecting Tutorial sets a placeholder status message");
+            controller.statusMessage() == "Coming so0O0on... Try the sandbox!",
+        "selecting Tutorial sets the coming-soon notification");
 
     require(
         !controller.selectIntroOption(game::core::IntroOption::Levels),
         "selecting Levels stays on intro screen until implemented");
     require(
         controller.currentScreen() == game::core::AppScreen::Intro &&
-            !controller.statusMessage().empty(),
-        "selecting Levels sets a placeholder status message");
+            controller.statusMessage() == "Coming so0O0on... Try the sandbox!",
+        "selecting Levels sets the coming-soon notification");
 
     require(
         controller.selectIntroOption(game::core::IntroOption::Sandbox),

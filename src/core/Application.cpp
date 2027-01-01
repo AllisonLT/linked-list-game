@@ -485,7 +485,7 @@ void Application::renderIntroScreen() const {
                 : palette[paletteIndices[index] % palette.size()];
 
         Color glowColor =
-            option.available ? theme.nodeCard.tapeTargetGlow : theme.nodeCard.hoverGlow;
+            option.available ? theme.nodeCard.hoverGlow : theme.workbench.toolbox.errorGlow;
         glowColor.alpha = easedHover * 0.85f;
         const float glowRadius = 26.0f;
         const float elevation = easedHover * 0.85f;
@@ -561,6 +561,23 @@ void Application::renderIntroScreen() const {
             theme.nodeCard.text.green,
             theme.nodeCard.text.blue,
             theme.nodeCard.text.alpha);
+    }
+
+    // Notification when Tutorial or Levels is clicked
+    if (!m_ScreenController.statusMessage().empty() && m_IntroStatusRemaining > 0.0f) {
+        const float fade = std::clamp(m_IntroStatusRemaining / 0.45f, 0.0f, 1.0f);
+        const std::string& msg = m_ScreenController.statusMessage();
+        const float msgW = m_RobotoRegularTextRenderer->measureWidth(msg);
+        const float msgX = (Window::TARGET_WIDTH - msgW) * 0.5f;
+        constexpr float msgY = 790.0f;
+        m_RobotoRegularTextRenderer->draw(
+            msg,
+            msgX,
+            msgY,
+            theme.pointer.label.red,
+            theme.pointer.label.green,
+            theme.pointer.label.blue,
+            fade);
     }
 
     // 3. GPL v3 License note in the bottom-left corner
