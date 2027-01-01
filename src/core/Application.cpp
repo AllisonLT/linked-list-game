@@ -226,6 +226,9 @@ Application::Application(SplashScreen* splash) {
     m_ScrollShader = std::make_unique<ShaderProgram>(
         "assets/shaders/scroll.vert",
         "assets/shaders/scroll.frag");
+    m_TapePointerShader = std::make_unique<ShaderProgram>(
+        "assets/shaders/tape_pointer.vert",
+        "assets/shaders/tape_pointer.frag");
 
     updateSplash("Loading fonts", 0.55f);
     m_RobotoMonoValueTextRenderer = std::make_unique<TextRenderer>(
@@ -1915,13 +1918,16 @@ void Application::drawTapePreview() const {
         m_TapeDrag->source.id);
     const render::NodeLayout layout = layoutFor(source);
     const glm::vec2 mouse = Input::getMousePosition();
+    Color previewGlow = m_Theme->workbench.toolbox.selected;
+    previewGlow.alpha = 0.55f;
     drawDirectionalPointer(
         layout.outputSocket.centerX,
         layout.outputSocket.centerY,
         mouse.x,
         mouse.y,
         m_Theme->workbench.toolbox.selected,
-        1.0f);
+        previewGlow,
+        false);
 }
 
 void Application::triggerAdvance(ClampTarget target) {
@@ -2193,8 +2199,7 @@ void Application::drawClamp(
             CLAMP_Y + clampHeight + 34.0f,
             attachedLayout->referenceDock.centerX,
             attachedLayout->referenceDock.centerY + attachedLayout->referenceDock.radius,
-            m_Theme->pointer.normal,
-            1.0f);
+            m_Theme->pointer.normal);
     }
 }
 
@@ -2375,24 +2380,20 @@ void Application::drawListPointers(const ListExample& example) const {
         const render::NodeLayout sourceLayout = layoutFor(source);
         const view::NodeViewState& destination = findNodeVisual(example.nodes, *destinationId);
         const render::NodeLayout destinationLayout = layoutFor(destination);
-        if (isScissorsTarget(example, source.id)) {
-            drawDirectionalPointer(
-                sourceLayout.outputSocket.centerX,
-                sourceLayout.outputSocket.centerY,
-                destinationLayout.card.x,
-                destinationLayout.card.y + destinationLayout.card.height / 2.0f,
-                m_Theme->pointer.scissorsGlow,
-                1.7f);
+        const bool cutTargeted = isScissorsTarget(example, source.id);
+        Color glowColor{0.0f, 0.0f, 0.0f, 0.0f};
+        if (cutTargeted) {
+            glowColor = m_Theme->pointer.scissorsGlow;
+            glowColor.alpha = 0.92f;
         }
         drawDirectionalPointer(
             sourceLayout.outputSocket.centerX,
             sourceLayout.outputSocket.centerY,
             destinationLayout.card.x,
             destinationLayout.card.y + destinationLayout.card.height / 2.0f,
-            isScissorsTarget(example, source.id)
-                ? m_Theme->pointer.scissorsHighlight
-                : m_Theme->pointer.normal,
-            1.0f);
+            cutTargeted ? m_Theme->pointer.scissorsHighlight : m_Theme->pointer.normal,
+            glowColor,
+            cutTargeted);
     }
 }
 
@@ -2412,8 +2413,7 @@ void Application::drawHeadIndicator(const ListExample& example) const {
         layout.card.y - 80.0f,
         centerX,
         layout.referenceDock.centerY + layout.referenceDock.radius,
-        m_Theme->pointer.normal,
-        1.0f);
+        m_Theme->pointer.normal);
     m_RobotoRegularTextRenderer->draw(
         headLabel,
         centerX - m_RobotoRegularTextRenderer->measureWidth(headLabel) / 2.0f,
@@ -2437,19 +2437,13 @@ void Application::drawDirectionalPointer(
     float sourceY,
     float destinationX,
     float destinationY,
-    const Color& color,
-    float sizeScale) const {
-    constexpr float baseLineHalfWidth = 5.0f;
-    constexpr float baseArrowLength = 28.0f;
-    constexpr float baseArrowHalfWidth = 16.0f;
-    const float lineHalfWidth = baseLineHalfWidth * sizeScale;
-    const float arrowLength = baseArrowLength * sizeScale;
-    const float arrowHalfWidth = baseArrowHalfWidth * sizeScale;
-
+    const Color& accentColor,
+    const Color& glowColor,
+    bool showCutGuide) const {
     const float deltaX = destinationX - sourceX;
     const float deltaY = destinationY - sourceY;
     const float length = std::sqrt(deltaX * deltaX + deltaY * deltaY);
-    if (length <= arrowLength) {
+    if (length < 8.0f) {
         return;
     }
 
@@ -2457,40 +2451,54 @@ void Application::drawDirectionalPointer(
     const float directionY = deltaY / length;
     const float perpendicularX = -directionY;
     const float perpendicularY = directionX;
-    const float shaftEndX = destinationX - directionX * arrowLength;
-    const float shaftEndY = destinationY - directionY * arrowLength;
+
+    constexpr float padBack = 32.0f;
+    constexpr float padFront = 36.0f;
+    constexpr float padSide = 54.0f;
+
+    const float tailX = sourceX - directionX * padBack;
+    const float tailY = sourceY - directionY * padBack;
+    const float tipX = destinationX + directionX * padFront;
+    const float tipY = destinationY + directionY * padFront;
+
+    const float p0x = tailX + perpendicularX * padSide;
+    const float p0y = tailY + perpendicularY * padSide;
+    const float p1x = tipX + perpendicularX * padSide;
+    const float p1y = tipY + perpendicularY * padSide;
+    const float p2x = tipX - perpendicularX * padSide;
+    const float p2y = tipY - perpendicularY * padSide;
+    const float p3x = tailX - perpendicularX * padSide;
+    const float p3y = tailY - perpendicularY * padSide;
 
     const float vertices[] = {
-        toNormalizedDeviceX(sourceX + perpendicularX * lineHalfWidth),
-        toNormalizedDeviceY(sourceY + perpendicularY * lineHalfWidth),
-        toNormalizedDeviceX(shaftEndX + perpendicularX * lineHalfWidth),
-        toNormalizedDeviceY(shaftEndY + perpendicularY * lineHalfWidth),
-        toNormalizedDeviceX(shaftEndX - perpendicularX * lineHalfWidth),
-        toNormalizedDeviceY(shaftEndY - perpendicularY * lineHalfWidth),
-        toNormalizedDeviceX(sourceX + perpendicularX * lineHalfWidth),
-        toNormalizedDeviceY(sourceY + perpendicularY * lineHalfWidth),
-        toNormalizedDeviceX(shaftEndX - perpendicularX * lineHalfWidth),
-        toNormalizedDeviceY(shaftEndY - perpendicularY * lineHalfWidth),
-        toNormalizedDeviceX(sourceX - perpendicularX * lineHalfWidth),
-        toNormalizedDeviceY(sourceY - perpendicularY * lineHalfWidth),
-        toNormalizedDeviceX(destinationX),
-        toNormalizedDeviceY(destinationY),
-        toNormalizedDeviceX(shaftEndX + perpendicularX * arrowHalfWidth),
-        toNormalizedDeviceY(shaftEndY + perpendicularY * arrowHalfWidth),
-        toNormalizedDeviceX(shaftEndX - perpendicularX * arrowHalfWidth),
-        toNormalizedDeviceY(shaftEndY - perpendicularY * arrowHalfWidth),
+        toNormalizedDeviceX(p0x), toNormalizedDeviceY(p0y), p0x, p0y,
+        toNormalizedDeviceX(p1x), toNormalizedDeviceY(p1y), p1x, p1y,
+        toNormalizedDeviceX(p2x), toNormalizedDeviceY(p2y), p2x, p2y,
+        toNormalizedDeviceX(p0x), toNormalizedDeviceY(p0y), p0x, p0y,
+        toNormalizedDeviceX(p2x), toNormalizedDeviceY(p2y), p2x, p2y,
+        toNormalizedDeviceX(p3x), toNormalizedDeviceY(p3y), p3x, p3y,
     };
 
-    m_ColorShader->use();
-    m_ColorShader->setColor(
-        color.red,
-        color.green,
-        color.blue,
-        color.alpha);
-    glBindVertexArray(m_RectangleVertexArray);
-    glBindBuffer(GL_ARRAY_BUFFER, m_RectangleVertexBuffer);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_DYNAMIC_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, 9);
+    m_TapePointerShader->use();
+    m_TapePointerShader->setVec4("u_Endpoints", sourceX, sourceY, destinationX, destinationY);
+    m_TapePointerShader->setVec4(
+        "u_AccentColor",
+        accentColor.red,
+        accentColor.green,
+        accentColor.blue,
+        accentColor.alpha);
+    m_TapePointerShader->setVec4(
+        "u_GlowColor",
+        glowColor.red,
+        glowColor.green,
+        glowColor.blue,
+        glowColor.alpha);
+    m_TapePointerShader->setFloat("u_CutGuide", showCutGuide ? 1.0f : 0.0f);
+
+    glBindVertexArray(m_NodeCardVertexArray);
+    glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 }

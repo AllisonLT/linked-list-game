@@ -179,8 +179,9 @@ private:
         float sourceY,
         float destinationX,
         float destinationY,
-        const Color& color,
-        float sizeScale) const;
+        const Color& accentColor,
+        const Color& glowColor = {0.0f, 0.0f, 0.0f, 0.0f},
+        bool showCutGuide = false) const;
     void drawNullEndpoint(const view::NodeViewState& node) const;
     void drawCircle(float centerX, float centerY, float radius, const Color& color) const;
     void drawWoodPanel(
@@ -269,6 +270,7 @@ private:
     std::unique_ptr<ShaderProgram> m_WoodShader;
     std::unique_ptr<ShaderProgram> m_RubbishBinShader;
     std::unique_ptr<ShaderProgram> m_ScrollShader;
+    std::unique_ptr<ShaderProgram> m_TapePointerShader;
     std::unique_ptr<TextRenderer> m_RobotoMonoValueTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoMonoPointerTextRenderer;
     std::unique_ptr<TextRenderer> m_RobotoRegularTextRenderer;
