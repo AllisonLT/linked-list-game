@@ -325,6 +325,7 @@ private:
     ScreenController m_ScreenController;
     std::array<float, 3> m_IntroCardHoverAmounts{0.0f, 0.0f, 0.0f};
     float m_IntroStatusRemaining = 0.0f;
+    unsigned int m_IntroPuzzleSeed = 0u;
     std::mt19937 m_RandomEngine{std::random_device{}()};
     unsigned int m_RectangleVertexArray = 0;
     unsigned int m_RectangleVertexBuffer = 0;

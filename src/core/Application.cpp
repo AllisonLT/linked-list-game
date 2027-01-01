@@ -207,6 +207,89 @@ constexpr float toNormalizedDeviceY(float canvasY) {
     return 1.0f - (canvasY / Window::TARGET_HEIGHT) * 2.0f;
 }
 
+constexpr unsigned int introGridHash(int a, int b, unsigned int salt) {
+    unsigned int h = static_cast<unsigned int>(a) * 374761393u +
+                     static_cast<unsigned int>(b) * 668265263u + salt * 1442695041u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return h ^ (h >> 16u);
+}
+
+// Sign of vertical seam between (col, row) and (col + 1, row):
+// +1.0f -> left cell has right tab, right cell has left cutout.
+// -1.0f -> left cell has right cutout, right cell has left tab.
+constexpr float introVerticalEdgeSign(int col, int row) {
+    if (row == 0) {
+        if (col == -1) {
+            return -1.0f; // Tutorial gets a left tab into background col -1
+        }
+        if (col == 0 || col == 1 || col == 2) {
+            return 1.0f; // Tutorial -> Levels -> Sandbox -> background col 3
+        }
+    }
+    return (introGridHash(col, row, 1u) & 1u) == 0u ? 1.0f : -1.0f;
+}
+
+// Sign of horizontal seam between (col, row) and (col, row + 1):
+// +1.0f -> upper cell has bottom tab, lower cell has top cutout.
+// -1.0f -> upper cell has bottom cutout, lower cell has top tab.
+constexpr float introHorizontalEdgeSign(int col, int row) {
+    return (introGridHash(col, row, 2u) & 1u) == 0u ? 1.0f : -1.0f;
+}
+
+// Returns (left, right, top, bottom) where +1 = protruding tab, -1 = concave cutout.
+glm::vec4 introPuzzleSides(int col, int row) {
+    return {
+        -introVerticalEdgeSign(col - 1, row),
+        introVerticalEdgeSign(col, row),
+        -introHorizontalEdgeSign(col, row - 1),
+        introHorizontalEdgeSign(col, row),
+    };
+}
+
+constexpr render::Rectangle introPuzzleCellRect(int col, int row) {
+    return {
+        INTRO_CARDS_START_X + static_cast<float>(col) * (INTRO_CARD_WIDTH + INTRO_CARD_GAP),
+        INTRO_CARDS_Y + static_cast<float>(row) * (INTRO_CARD_HEIGHT + INTRO_CARD_GAP),
+        INTRO_CARD_WIDTH,
+        INTRO_CARD_HEIGHT,
+    };
+}
+
+render::Color pastelColorFromHsv(float hueDegrees, float saturation, float value) {
+    const float h = std::fmod(hueDegrees, 360.0f) / 60.0f;
+    const float c = value * saturation;
+    const float x = c * (1.0f - std::abs(std::fmod(h, 2.0f) - 1.0f));
+    const float m = value - c;
+    float r = 0.0f;
+    float g = 0.0f;
+    float b = 0.0f;
+    if (h < 1.0f) {
+        r = c;
+        g = x;
+    } else if (h < 2.0f) {
+        r = x;
+        g = c;
+    } else if (h < 3.0f) {
+        g = c;
+        b = x;
+    } else if (h < 4.0f) {
+        g = x;
+        b = c;
+    } else if (h < 5.0f) {
+        r = x;
+        b = c;
+    } else {
+        r = c;
+        b = x;
+    }
+    return {
+        .red = std::clamp(r + m, 0.0f, 1.0f),
+        .green = std::clamp(g + m, 0.0f, 1.0f),
+        .blue = std::clamp(b + m, 0.0f, 1.0f),
+        .alpha = 1.0f,
+    };
+}
+
 } // namespace
 
 Application::Application(SplashScreen* splash) {
@@ -289,6 +372,7 @@ Application::Application(SplashScreen* splash) {
         saveSandbox();
     }
     createRectangleRenderer();
+    m_IntroPuzzleSeed = static_cast<unsigned int>(m_RandomEngine());
 
     updateSplash("Ready", 1.0f);
     render();
@@ -436,6 +520,86 @@ void Application::render() {
 void Application::renderIntroScreen() const {
     const Theme& theme = *m_Theme;
 
+    const auto drawJigsawPiece = [this](
+                                     const render::Rectangle& rect,
+                                     const glm::vec4& sides,
+                                     const Color& pieceColor,
+                                     const Color& glowColor,
+                                     float glowRadius,
+                                     float elevation,
+                                     bool subtle) {
+        const float basePad = subtle ? 14.0f : 42.0f;
+        const float tabExtra = 62.0f;
+        const float padLeft = basePad + (sides.x > 0.5f ? tabExtra : 0.0f);
+        const float padRight = (subtle ? 14.0f : 56.0f) + (sides.y > 0.5f ? tabExtra : 0.0f);
+        const float padTop = basePad + (sides.z > 0.5f ? tabExtra : 0.0f);
+        const float padBottom = (subtle ? 18.0f : 60.0f) + (sides.w > 0.5f ? tabExtra : 0.0f);
+
+        const float left = rect.x - padLeft;
+        const float top = rect.y - padTop;
+        const float right = rect.x + rect.width + padRight;
+        const float bottom = rect.y + rect.height + padBottom;
+
+        const float vertices[] = {
+            toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+            toNormalizedDeviceX(right), toNormalizedDeviceY(top), right, top,
+            toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+            toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
+            toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
+            toNormalizedDeviceX(left), toNormalizedDeviceY(bottom), left, bottom,
+        };
+
+        m_JigsawPieceShader->use();
+        m_JigsawPieceShader->setVec4("u_PieceRect", rect.x, rect.y, rect.width, rect.height);
+        m_JigsawPieceShader->setVec4("u_Sides", sides.x, sides.y, sides.z, sides.w);
+        m_JigsawPieceShader->setVec4(
+            "u_PieceColor",
+            pieceColor.red,
+            pieceColor.green,
+            pieceColor.blue,
+            pieceColor.alpha);
+        m_JigsawPieceShader->setVec4(
+            "u_GlowColor",
+            glowColor.red,
+            glowColor.green,
+            glowColor.blue,
+            glowColor.alpha);
+        m_JigsawPieceShader->setFloat("u_GlowRadius", glowRadius);
+        m_JigsawPieceShader->setFloat("u_Elevation", elevation);
+        m_JigsawPieceShader->setFloat("u_Subtle", subtle ? 1.0f : 0.0f);
+
+        glBindVertexArray(m_NodeCardVertexArray);
+        glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glBindVertexArray(0);
+    };
+
+    // 0. Unselectable, randomly tinted very-light pastel background jigsaw pieces
+    constexpr Color noGlow{0.0f, 0.0f, 0.0f, 0.0f};
+    for (int row = -2; row <= 2; ++row) {
+        for (int col = -2; col <= 4; ++col) {
+            if (row == 0 && col >= 0 && col <= 2) {
+                continue;
+            }
+            const unsigned int h1 = introGridHash(col, row, m_IntroPuzzleSeed ^ 0x9e3779b9u);
+            const unsigned int h2 = introGridHash(col, row, m_IntroPuzzleSeed ^ 0x7f4a7c15u);
+            const float hue = static_cast<float>(h1 & 1023u) * (360.0f / 1024.0f);
+            const float sat = 0.10f + (static_cast<float>(h2 & 255u) / 255.0f) * 0.11f;
+            const float val = 0.92f + (static_cast<float>((h2 >> 8u) & 255u) / 255.0f) * 0.06f;
+            const Color pieceColor = pastelColorFromHsv(hue, sat, val);
+            drawJigsawPiece(
+                introPuzzleCellRect(col, row),
+                introPuzzleSides(col, row),
+                pieceColor,
+                noGlow,
+                0.0f,
+                0.0f,
+                true);
+        }
+    }
+
     // 1. Title in the top middle
     constexpr std::string_view title = "LinkedListGame";
     const float titleWidth = m_TitleTextRenderer->measureWidth(title);
@@ -448,7 +612,7 @@ void Application::renderIntroScreen() const {
         1.0f,
         1.0f,
         1.0f,
-        0.38f);
+        0.55f);
     m_TitleTextRenderer->draw(
         title,
         titleX,
@@ -458,7 +622,7 @@ void Application::renderIntroScreen() const {
         theme.pointer.label.blue,
         theme.pointer.label.alpha);
 
-    // 2. Three tightly interlocked jigsaw pieces side-by-side: Tutorial, Levels, Sandbox
+    // 2. Three tightly interlocked interactive jigsaw pieces: Tutorial, Levels, Sandbox
     // Draw hovered piece last so it lifts cleanly above its neighbors.
     const std::vector<Color>& palette = theme.nodeCard.palette;
     const std::array<std::size_t, 3> paletteIndices{3, 2, 0};
@@ -476,8 +640,7 @@ void Application::renderIntroScreen() const {
         const float easedHover = hover * hover * (3.0f - 2.0f * hover);
         render::Rectangle rect = introCardRect(index);
         rect.y -= easedHover * 5.0f;
-        const bool hasLeftCutout = index > 0;
-        const bool hasRightTab = index + 1 < INTRO_OPTIONS.size();
+        const glm::vec4 sides = introPuzzleSides(static_cast<int>(index), 0);
 
         const Color pieceColor =
             palette.empty()
@@ -490,57 +653,13 @@ void Application::renderIntroScreen() const {
         const float glowRadius = 26.0f;
         const float elevation = easedHover * 0.85f;
 
-        const float padLeft = 40.0f;
-        const float padTop = 40.0f;
-        const float padRight = hasRightTab ? 105.0f : 56.0f;
-        const float padBottom = 60.0f;
-        const float left = rect.x - padLeft;
-        const float top = rect.y - padTop;
-        const float right = rect.x + rect.width + padRight;
-        const float bottom = rect.y + rect.height + padBottom;
+        drawJigsawPiece(rect, sides, pieceColor, glowColor, glowRadius, elevation, false);
 
-        const float vertices[] = {
-            toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
-            toNormalizedDeviceX(right), toNormalizedDeviceY(top), right, top,
-            toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
-            toNormalizedDeviceX(left), toNormalizedDeviceY(top), left, top,
-            toNormalizedDeviceX(right), toNormalizedDeviceY(bottom), right, bottom,
-            toNormalizedDeviceX(left), toNormalizedDeviceY(bottom), left, bottom,
-        };
-
-        m_JigsawPieceShader->use();
-        m_JigsawPieceShader->setVec4("u_PieceRect", rect.x, rect.y, rect.width, rect.height);
-        m_JigsawPieceShader->setVec4(
-            "u_Sides",
-            hasLeftCutout ? 1.0f : 0.0f,
-            hasRightTab ? 1.0f : 0.0f,
-            0.0f,
-            0.0f);
-        m_JigsawPieceShader->setVec4(
-            "u_PieceColor",
-            pieceColor.red,
-            pieceColor.green,
-            pieceColor.blue,
-            pieceColor.alpha);
-        m_JigsawPieceShader->setVec4(
-            "u_GlowColor",
-            glowColor.red,
-            glowColor.green,
-            glowColor.blue,
-            glowColor.alpha);
-        m_JigsawPieceShader->setFloat("u_GlowRadius", glowRadius);
-        m_JigsawPieceShader->setFloat("u_Elevation", elevation);
-
-        glBindVertexArray(m_NodeCardVertexArray);
-        glBindBuffer(GL_ARRAY_BUFFER, m_NodeCardVertexBuffer);
-        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
-        glDrawArrays(GL_TRIANGLES, 0, 6);
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
-        glBindVertexArray(0);
-
-        // Center the label inside the solid body region (offset right when a left cutout is present)
-        const float textAreaLeft = rect.x + (hasLeftCutout ? 58.0f : 0.0f);
-        const float textAreaWidth = rect.width - (hasLeftCutout ? 58.0f : 0.0f);
+        // Center the label inside the solid body region (accounting for cutouts)
+        const float leftInset = sides.x < -0.5f ? 58.0f : 0.0f;
+        const float rightInset = sides.y < -0.5f ? 58.0f : 0.0f;
+        const float textAreaLeft = rect.x + leftInset;
+        const float textAreaWidth = rect.width - leftInset - rightInset;
         const float labelWidth = m_RobotoMonoValueTextRenderer->measureWidth(option.title);
         const float labelX = textAreaLeft + (textAreaWidth - labelWidth) * 0.5f;
         const float labelY = rect.y + (rect.height + 32.0f) * 0.5f;
@@ -3102,26 +3221,61 @@ render::Rectangle Application::introCardRect(std::size_t index) {
 }
 
 std::optional<IntroOption> Application::introOptionAt(float x, float y) const {
-    const auto isInsideRightTab = [](const render::Rectangle& rect, float px, float py) {
-        const float tabOriginX = rect.x + rect.width;
-        const float centerY = rect.y + (rect.height * 0.5f);
-        const float knobDx = px - (tabOriginX + 32.0f);
-        const float knobDy = py - centerY;
-        const bool inKnob = (knobDx * knobDx + knobDy * knobDy) <= (27.0f * 27.0f);
+    const auto isInsideTabLocal = [](float axisOut, float perp) {
+        const float knobDx = axisOut - 32.0f;
+        const bool inKnob = (knobDx * knobDx + perp * perp) <= (27.0f * 27.0f);
         const bool inNeck =
-            px >= tabOriginX && px <= tabOriginX + 24.0f &&
-            py >= centerY - 14.0f && py <= centerY + 14.0f;
+            axisOut >= 0.0f && axisOut <= 24.0f && std::abs(perp) <= 14.0f;
         return inKnob || inNeck;
     };
 
-    for (std::size_t index = 0; index < INTRO_OPTIONS.size(); ++index) {
+    const auto isInsidePiece = [&isInsideTabLocal](std::size_t index, float px, float py) {
         const render::Rectangle rect = introCardRect(index);
-        if (index + 1 < INTRO_OPTIONS.size() && isInsideRightTab(rect, x, y)) {
-            return INTRO_OPTIONS[index].id;
+        const glm::vec4 sides = introPuzzleSides(static_cast<int>(index), 0);
+        const float cx = rect.x + (rect.width * 0.5f);
+        const float cy = rect.y + (rect.height * 0.5f);
+        const float halfW = rect.width * 0.5f;
+        const float halfH = rect.height * 0.5f;
+        const float rx = px - cx;
+        const float ry = py - cy;
+
+        // Protruding tabs belong to this piece even outside its base rectangle
+        if (sides.x > 0.5f && isInsideTabLocal(-(rx + halfW), ry)) {
+            return true;
         }
-    }
+        if (sides.y > 0.5f && isInsideTabLocal(rx - halfW, ry)) {
+            return true;
+        }
+        if (sides.z > 0.5f && isInsideTabLocal(-(ry + halfH), rx)) {
+            return true;
+        }
+        if (sides.w > 0.5f && isInsideTabLocal(ry - halfH, rx)) {
+            return true;
+        }
+
+        if (!isPointInsideRectangle(rect, px, py)) {
+            return false;
+        }
+
+        // Concave cutouts belong to the neighboring piece, not this piece
+        if (sides.x < -0.5f && isInsideTabLocal(rx + halfW, ry)) {
+            return false;
+        }
+        if (sides.y < -0.5f && isInsideTabLocal(-(rx - halfW), ry)) {
+            return false;
+        }
+        if (sides.z < -0.5f && isInsideTabLocal(ry + halfH, rx)) {
+            return false;
+        }
+        if (sides.w < -0.5f && isInsideTabLocal(-(ry - halfH), rx)) {
+            return false;
+        }
+
+        return true;
+    };
+
     for (std::size_t index = 0; index < INTRO_OPTIONS.size(); ++index) {
-        if (isPointInsideRectangle(introCardRect(index), x, y)) {
+        if (isInsidePiece(index, x, y)) {
             return INTRO_OPTIONS[index].id;
         }
     }
