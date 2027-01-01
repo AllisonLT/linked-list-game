@@ -105,10 +105,10 @@ constexpr render::Rectangle MENU_BUTTON{
     88.0f,
     INIT_BUTTON.height,
 };
-constexpr float INTRO_CARD_WIDTH = 340.0f;
-constexpr float INTRO_CARD_HEIGHT = 280.0f;
+constexpr float INTRO_CARD_WIDTH = 310.0f;
+constexpr float INTRO_CARD_HEIGHT = 310.0f;
 constexpr float INTRO_CARD_GAP = 0.0f;
-constexpr float INTRO_CARDS_Y = 415.0f;
+constexpr float INTRO_CARDS_Y = 395.0f;
 constexpr float INTRO_CARDS_START_X =
     (Window::TARGET_WIDTH - ((3.0f * INTRO_CARD_WIDTH) + (2.0f * INTRO_CARD_GAP))) * 0.5f;
 constexpr float INTRO_STATUS_DURATION = 2.6f;
@@ -688,7 +688,7 @@ void Application::renderIntroScreen() const {
         const std::string& msg = m_ScreenController.statusMessage();
         const float msgW = m_RobotoRegularTextRenderer->measureWidth(msg);
         const float msgX = (Window::TARGET_WIDTH - msgW) * 0.5f;
-        constexpr float msgY = 790.0f;
+        constexpr float msgY = 800.0f;
         m_RobotoRegularTextRenderer->draw(
             msg,
             msgX,
